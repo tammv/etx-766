@@ -31,35 +31,35 @@
       <div class="score-card">
         <div class="score-label">ĐIỂM ĐÁNH GIÁ 766 HÔM NAY</div>
         <div class="score-val"><span id="lbl-score">--</span><span class="score-max">/86 đ</span></div>
-        <div class="score-badge" id="lbl-tier">Đang tải...</div>
+        <div class="score-badge" id="lbl-tier">Chưa có dữ liệu</div>
       </div>
 
       <div class="metrics-grid">
         <div class="metric-item">
           <span class="metric-name">Số hóa hồ sơ (22đ)</span>
-          <strong class="metric-val" id="lbl-digitized">--%</strong>
-          <span class="metric-score" id="lbl-score-dig">--/22 đ</span>
+          <strong class="metric-val" id="lbl-digitized">0%</strong>
+          <span class="metric-score" id="lbl-score-dig">0/22 đ</span>
         </div>
         <div class="metric-item">
           <span class="metric-name">Thanh toán online (10đ)</span>
-          <strong class="metric-val" id="lbl-payment">--%</strong>
-          <span class="metric-score" id="lbl-score-pay">--/10 đ</span>
+          <strong class="metric-val" id="lbl-payment">0%</strong>
+          <span class="metric-score" id="lbl-score-pay">0/10 đ</span>
         </div>
         <div class="metric-item">
           <span class="metric-name">Nộp trực tuyến (10đ)</span>
-          <strong class="metric-val" id="lbl-online">--%</strong>
-          <span class="metric-score" id="lbl-score-online">--/10 đ</span>
+          <strong class="metric-val" id="lbl-online">0%</strong>
+          <span class="metric-score" id="lbl-score-online">0/10 đ</span>
         </div>
         <div class="metric-item">
           <span class="metric-name">Tiến độ đúng hạn (20đ)</span>
-          <strong class="metric-val" id="lbl-ontime">--%</strong>
-          <span class="metric-score" id="lbl-score-prog">--/20 đ</span>
+          <strong class="metric-val" id="lbl-ontime">0%</strong>
+          <span class="metric-score" id="lbl-score-prog">0/20 đ</span>
         </div>
       </div>
 
       <div class="section-title">🚨 HỒ SƠ CẦN ĐÔN ĐỐC TRƯỚC 16H30 HÔM NAY</div>
       <div id="warning-list" class="warning-list">
-        <!-- Rendered by JS -->
+        <!-- Rendered dynamically -->
       </div>
     </section>
 
@@ -70,7 +70,7 @@
         <div class="score-bar-group">
           <div class="score-bar-header">
             <span>1. Số hóa hồ sơ (Tối đa 22đ)</span>
-            <strong id="bar-dig-val">--/22 đ</strong>
+            <strong id="bar-dig-val">0/22 đ (0%)</strong>
           </div>
           <div class="score-track"><div id="bar-dig" class="score-fill" style="width:0%;"></div></div>
         </div>
@@ -78,7 +78,7 @@
         <div class="score-bar-group">
           <div class="score-bar-header">
             <span>2. Tiến độ giải quyết (Tối đa 20đ)</span>
-            <strong id="bar-prog-val">--/20 đ</strong>
+            <strong id="bar-prog-val">0/20 đ (0%)</strong>
           </div>
           <div class="score-track"><div id="bar-prog" class="score-fill" style="width:0%;"></div></div>
         </div>
@@ -86,7 +86,7 @@
         <div class="score-bar-group">
           <div class="score-bar-header">
             <span>3. Dịch vụ công trực tuyến (Tối đa 10đ)</span>
-            <strong id="bar-online-val">--/10 đ</strong>
+            <strong id="bar-online-val">0/10 đ (0%)</strong>
           </div>
           <div class="score-track"><div id="bar-online" class="score-fill" style="width:0%;"></div></div>
         </div>
@@ -94,7 +94,7 @@
         <div class="score-bar-group">
           <div class="score-bar-header">
             <span>4. Thanh toán trực tuyến (Tối đa 10đ)</span>
-            <strong id="bar-pay-val">--/10 đ</strong>
+            <strong id="bar-pay-val">0/10 đ (0%)</strong>
           </div>
           <div class="score-track"><div id="bar-pay" class="score-fill" style="width:0%;"></div></div>
         </div>
@@ -102,15 +102,15 @@
         <div class="score-bar-group">
           <div class="score-bar-header">
             <span>5. Mức độ hài lòng (Tối đa 18đ)</span>
-            <strong id="bar-sat-val">18/18 đ</strong>
+            <strong id="bar-sat-val">0/18 đ (0%)</strong>
           </div>
-          <div class="score-track"><div id="bar-sat" class="score-fill" style="width:100%;"></div></div>
+          <div class="score-track"><div id="bar-sat" class="score-fill" style="width:0%;"></div></div>
         </div>
       </div>
 
       <div class="section-title" style="margin-top:14px;">CẨM NANG 10 TRẠNG THÁI & BẪY TRỪ ĐIỂM</div>
       <div id="guide-list" class="guide-list">
-        <!-- Rendered by JS -->
+        <!-- Rendered dynamically -->
       </div>
     </section>
 
@@ -123,11 +123,11 @@
         </p>
         <div class="form-group">
           <label>Mã thủ tục hành chính:</label>
-          <input type="text" id="rec-proc-code" value="1.013928" placeholder="VD: 1.013928" />
+          <input type="text" id="rec-proc-code" placeholder="Nhập mã TTHC (VD: 1.013928)" />
         </div>
         <div class="form-group">
           <label>Tên thủ tục:</label>
-          <input type="text" id="rec-proc-name" value="Thủ tục ghi nhận thay đổi thông tin..." />
+          <input type="text" id="rec-proc-name" placeholder="Nhập tên thủ tục hành chính..." />
         </div>
         <div class="recorder-actions">
           <button id="btn-start-record" class="btn btn-record">🔴 Bắt đầu Ghi thao tác</button>
@@ -152,9 +152,12 @@
       </div>
 
       <div class="config-card" style="margin-top:12px;">
-        <h4 style="margin:0 0 6px;color:#003366;font-size:12.5px;">3. Danh sách Thủ tục đã có kịch bản chuẩn</h4>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <h4 style="margin:0;color:#003366;font-size:12.5px;">3. Danh sách Thủ tục đã nạp</h4>
+          <button id="btn-reset-data" class="btn btn-danger-sm" title="Xóa toàn bộ kịch bản và số liệu">Đặt lại</button>
+        </div>
         <div id="workflow-list" class="workflow-summary-list">
-          <!-- Rendered by JS -->
+          <!-- Rendered dynamically -->
         </div>
       </div>
     </section>

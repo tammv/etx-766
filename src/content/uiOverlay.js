@@ -83,18 +83,18 @@ function showPreflightBlockModal(title, message, details) {
 }
 
 function showTrainingGuideModal(procedure) {
-  const title = `Hướng dẫn TTHC: ${procedure.procedureCode}`;
+  const title = `Hướng dẫn TTHC: ${procedure.procedureCode || "Nghiệp vụ"}`;
   const reqDocs = procedure.requiredDocuments || [];
   const steps = procedure.steps || [];
   const contentHtml = `
     <div style="margin-bottom:12px;">
       <h4 style="margin:0 0 4px;color:#003366;">${procedure.procedureName}</h4>
-      <p style="margin:0;color:#64748b;font-size:12px;">Lĩnh vực: ${procedure.department}</p>
+      <p style="margin:0;color:#64748b;font-size:12px;">Lĩnh vực: ${procedure.department || "Chưa cấu hình"}</p>
     </div>
     <div class="etx766-alert-box etx766-alert-success">
       <div>
-        <strong>📌 Chuẩn thời gian xử lý: ${procedure.targetDays} ngày làm việc</strong>
-        <p style="margin:4px 0 0;">Quy trình chuẩn gồm ${steps.length} bước đã học.</p>
+        <strong>📌 Chuẩn thời gian xử lý: ${procedure.targetDays || 0} ngày làm việc</strong>
+        <p style="margin:4px 0 0;">Số bước thao tác chuẩn: ${steps.length} bước.</p>
       </div>
     </div>
     <div style="margin-top:10px;">
@@ -103,11 +103,12 @@ function showTrainingGuideModal(procedure) {
         ${reqDocs.map((doc) => `<li>${doc}</li>`).join("")}
       </ul>
     </div>
+    ${procedure.guideUrl ? `
     <div style="margin-top:14px;">
       <a href="${procedure.guideUrl}" target="_blank" style="color:#0066cc;font-weight:600;text-decoration:none;">
-        👉 Mở 1 Link tài liệu / video hướng dẫn
+        👉 Mở Link tài liệu / video hướng dẫn
       </a>
-    </div>
+    </div>` : ""}
   `;
   createModalElement(title, contentHtml, [
     {
@@ -128,8 +129,8 @@ function showFloatingHud(scoreResult) {
     hud.title = "Click để xem chi tiết điểm 766 hôm nay";
     root.appendChild(hud);
   }
-  const score = scoreResult ? scoreResult.total : "78.50";
-  hud.innerHTML = `<span>🛡️ 766 Hôm nay: <strong style="color:#38bdf8;">${score}/86 đ</strong> 🟢</span>`;
+  const score = scoreResult && scoreResult.total > 0 ? scoreResult.total.toFixed(2) : "--";
+  hud.innerHTML = `<span>🛡️ 766 Hôm nay: <strong style="color:#38bdf8;">${score}/86 đ</strong></span>`;
 }
 
 if (typeof window !== "undefined") {

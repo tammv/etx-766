@@ -62,15 +62,15 @@ function attachGuideButton(row, procedureCode) {
 }
 
 function openProcedureGuide(code) {
-  const workflow = currentWorkflows[code] || {
+  const workflow = (code && currentWorkflows[code]) ? currentWorkflows[code] : {
     procedureCode: code || "Chưa xác định",
-    procedureName: "Thủ tục hành chính Một cửa",
-    department: "Bộ phận Tiếp nhận và Trả kết quả",
-    targetDays: 5,
-    guideUrl: "https://dichvucong.gov.vn",
+    procedureName: "Thủ tục chưa có kịch bản mẫu",
+    department: "Bộ phận Một cửa",
+    targetDays: 0,
+    guideUrl: "",
     requiredDocuments: [
-      "Kiểm tra đầy đủ hồ sơ theo quy chuẩn",
-      "Scan số hóa 100% giấy tờ đầu vào",
+      "Thủ tục này chưa có kịch bản thao tác được ghi nhận.",
+      "Vui lòng mở popup Extension -> Thao tác & Cấu hình để ghi nhận hoặc import file JSON.",
     ],
     steps: [],
   };

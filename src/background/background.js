@@ -1,112 +1,47 @@
-// Background service worker for 766 scoring, recording, export/import
+// Background service worker for dynamic 766 scoring, recording, export/import
 
 const STORAGE_WORKFLOWS = "ETX_766_WORKFLOWS";
 const STORAGE_STATS = "ETX_766_DAILY_STATS";
 const STORAGE_RECORDING = "ETX_766_RECORDING_STATE";
 
-const SAMPLE_WORKFLOWS = {
-  "1.013928": {
-    procedureCode: "1.013928",
-    procedureName: "Thủ tục ghi nhận thay đổi thông tin sử dụng mã số mã vạch",
-    department: "Tiêu chuẩn Đo lường Chất lượng",
-    guideUrl: "https://dvc.dongthap.gov.vn/huong-dan/1-013928.pdf",
-    targetDays: 5,
-    requiredDocuments: [
-      "Đơn đề nghị thay đổi thông tin",
-      "Bản sao giấy chứng nhận đã cấp",
-      "Giấy tờ chứng minh nội dung thay đổi",
-    ],
-    steps: [
-      {
-        order: 1,
-        statusCode: 2,
-        actionName: "Tiếp nhận hồ sơ",
-        requiresScan: true,
-        requiresCitizenCheck: true,
-      },
-      {
-        order: 2,
-        statusCode: 9,
-        actionName: "Xử lý xong",
-        requiresSignedResult: true,
-      },
-      {
-        order: 3,
-        statusCode: 10,
-        actionName: "Trả kết quả",
-        requiresSignedResult: true,
-      },
-    ],
-  },
-  "1.008089": {
-    procedureCode: "1.008089",
-    procedureName: "Cấp Giấy chứng nhận quyền sử dụng mã số, mã vạch",
-    department: "Ủy ban Tiêu chuẩn Đo lường Chất lượng Quốc gia",
-    guideUrl: "https://motcua.mst.gov.vn/huong-dan/1-008089.html",
-    targetDays: 13,
-    requiredDocuments: [
-      "Bản đăng ký sử dụng mã số, mã vạch (Mẫu số 12)",
-      "Bản sao Giấy chứng nhận đăng ký doanh nghiệp",
-    ],
-    steps: [
-      {
-        order: 1,
-        statusCode: 2,
-        actionName: "Tiếp nhận hồ sơ",
-        requiresScan: true,
-      },
-      {
-        order: 2,
-        statusCode: 6,
-        actionName: "Yêu cầu nghĩa vụ tài chính",
-        onlinePaymentOnly: true,
-      },
-      {
-        order: 3,
-        statusCode: 10,
-        actionName: "Trả kết quả",
-        requiresSignedResult: true,
-      },
-    ],
-  },
-};
-
 function getInitialStats() {
   const todayStr = new Date().toISOString().split("T")[0];
   return {
     date: todayStr,
-    totalReceived: 24,
-    digitizedReceived: 22,
-    onlineDossiers: 20,
-    onlinePayments: 18,
-    onTimeCompleted: 19,
-    totalCompleted: 20,
-    satisfactionScore: 18.0,
-    warningDossiers: [
-      {
-        dossierId: "H20.7-251204-0001",
-        procedureCode: "1.013928",
-        message: "Hồ sơ nộp sau 15h00 - Cần tính D0 ngày hôm sau",
-        level: "warning",
-      },
-      {
-        dossierId: "G06.20-251022-0145",
-        procedureCode: "1.008089",
-        message: "Cận hạn trong ngày hôm nay - Cần chuyển Mã 9 trước 16h30",
-        level: "danger",
-      },
-    ],
+    totalReceived: 0,
+    digitizedReceived: 0,
+    onlineDossiers: 0,
+    onlinePayments: 0,
+    onTimeCompleted: 0,
+    totalCompleted: 0,
+    satisfactionScore: 0.0,
+    warningDossiers: [],
   };
 }
 
 function computeScoreBreakdown(stats) {
-  const rec = stats.totalReceived || 1;
-  const comp = stats.totalCompleted || 1;
+  const rec = stats.totalReceived || 0;
+  const comp = stats.totalCompleted || 0;
 
-  const onlineScore = ((stats.onlineDossiers || 0) / rec) * 10.0;
-  const paymentScore = ((stats.onlinePayments || 0) / rec) * 10.0;
-  const digScore = ((stats.digitizedReceived || 0) / rec) * 22.0;
-  const progScore = ((stats.onTimeCompleted || 0) / comp) * 20.0;
+  if (rec === 0 && comp === 0) {
+    return {
+      total: 0.0,
+      maxScore: 86.0,
+      tier: "Chưa có dữ liệu",
+      breakdown: {
+        online: 0.0,
+        payment: 0.0,
+        digitization: 0.0,
+        progress: 0.0,
+        satisfaction: 0.0,
+      },
+    };
+  }
+
+  const onlineScore = rec > 0 ? ((stats.onlineDossiers || 0) / rec) * 10.0 : 0;
+  const paymentScore = rec > 0 ? ((stats.onlinePayments || 0) / rec) * 10.0 : 0;
+  const digScore = rec > 0 ? ((stats.digitizedReceived || 0) / rec) * 22.0 : 0;
+  const progScore = comp > 0 ? ((stats.onTimeCompleted || 0) / comp) * 20.0 : 0;
   const satScore = stats.satisfactionScore || 18.0;
 
   const total = onlineScore + paymentScore + digScore + progScore + satScore;
@@ -137,7 +72,7 @@ chrome.runtime.onInstalled.addListener(async () => {
     STORAGE_STATS,
   ]);
   if (!data[STORAGE_WORKFLOWS]) {
-    await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: SAMPLE_WORKFLOWS });
+    await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: {} });
   }
   if (!data[STORAGE_STATS]) {
     await chrome.storage.local.set({ [STORAGE_STATS]: getInitialStats() });
@@ -181,6 +116,14 @@ async function handleImportWorkflows(jsonString, sendResponse) {
   }
 }
 
+async function handleResetData(sendResponse) {
+  await chrome.storage.local.set({
+    [STORAGE_WORKFLOWS]: {},
+    [STORAGE_STATS]: getInitialStats(),
+  });
+  sendResponse({ success: true });
+}
+
 async function handleGetStats(sendResponse) {
   const data = await chrome.storage.local.get(STORAGE_STATS);
   const rawStats = data[STORAGE_STATS] || getInitialStats();
@@ -221,6 +164,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "IMPORT_WORKFLOWS") {
     handleImportWorkflows(message.jsonString, sendResponse);
+    return true;
+  }
+  if (message.action === "RESET_DATA") {
+    handleResetData(sendResponse);
     return true;
   }
   if (message.action === "GET_STATS") {

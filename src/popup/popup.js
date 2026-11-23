@@ -40,19 +40,19 @@ function loadDashboardStats() {
 
 function renderScoreCard(scoreResult) {
   if (!scoreResult) return;
-  document.getElementById("lbl-score").innerText = scoreResult.total.toFixed(2);
+  document.getElementById("lbl-score").innerText = scoreResult.total > 0 ? scoreResult.total.toFixed(2) : "--";
   const tierEl = document.getElementById("lbl-tier");
   tierEl.innerText = scoreResult.tier;
   tierEl.style.background = scoreResult.total >= 80 ? "rgba(74, 222, 128, 0.25)" : "rgba(255, 255, 255, 0.2)";
 }
 
 function renderMetrics(stats, scoreResult) {
-  const rec = stats.totalReceived || 1;
-  const comp = stats.totalCompleted || 1;
-  const digP = Math.round(((stats.digitizedReceived || 0) / rec) * 100);
-  const payP = Math.round(((stats.onlinePayments || 0) / rec) * 100);
-  const onlP = Math.round(((stats.onlineDossiers || 0) / rec) * 100);
-  const ontP = Math.round(((stats.onTimeCompleted || 0) / comp) * 100);
+  const rec = stats.totalReceived || 0;
+  const comp = stats.totalCompleted || 0;
+  const digP = rec > 0 ? Math.round(((stats.digitizedReceived || 0) / rec) * 100) : 0;
+  const payP = rec > 0 ? Math.round(((stats.onlinePayments || 0) / rec) * 100) : 0;
+  const onlP = rec > 0 ? Math.round(((stats.onlineDossiers || 0) / rec) * 100) : 0;
+  const ontP = comp > 0 ? Math.round(((stats.onTimeCompleted || 0) / comp) * 100) : 0;
 
   document.getElementById("lbl-digitized").innerText = `${digP}%`;
   document.getElementById("lbl-payment").innerText = `${payP}%`;
@@ -76,10 +76,11 @@ function renderScoreBars(scoreResult) {
   setBar("bar-prog", "bar-prog-val", b.progress, 20.0);
   setBar("bar-online", "bar-online-val", b.online, 10.0);
   setBar("bar-pay", "bar-pay-val", b.payment, 10.0);
+  setBar("bar-sat", "bar-sat-val", b.satisfaction, 18.0);
 }
 
 function setBar(barId, valId, val, maxVal) {
-  const percent = Math.min(100, Math.round((val / maxVal) * 100));
+  const percent = maxVal > 0 ? Math.min(100, Math.round((val / maxVal) * 100)) : 0;
   const barEl = document.getElementById(barId);
   const valEl = document.getElementById(valId);
   if (barEl) barEl.style.width = `${percent}%`;
@@ -91,7 +92,7 @@ function renderWarnings(warnings) {
   if (!container) return;
   container.innerHTML = "";
   if (warnings.length === 0) {
-    container.innerHTML = `<div style="font-size:12px;color:#16a34a;">✅ Không có cảnh báo tồn đọng nào!</div>`;
+    container.innerHTML = `<div style="font-size:12px;color:#16a34a;padding:8px 0;">✅ Hiện tại chưa phát sinh cảnh báo nào!</div>`;
     return;
   }
   warnings.forEach((w) => {
@@ -128,6 +129,10 @@ function setupRecorderControls() {
   btnStart.onclick = async () => {
     const code = document.getElementById("rec-proc-code").value.trim();
     const name = document.getElementById("rec-proc-name").value.trim();
+    if (!code) {
+      alert("Vui lòng nhập Mã TTHC trước khi ghi nhận!");
+      return;
+    }
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab) return;
     chrome.tabs.sendMessage(tab.id, { action: "START_RECORDING", code, name }, () => {
@@ -152,6 +157,7 @@ function setupRecorderControls() {
 function setupExportImport() {
   const btnExport = document.getElementById("btn-export-json");
   const fileInput = document.getElementById("file-import-json");
+  const btnReset = document.getElementById("btn-reset-data");
   const importMsg = document.getElementById("import-status-msg");
 
   btnExport.onclick = () => {
@@ -184,6 +190,18 @@ function setupExportImport() {
     };
     reader.readAsText(file);
   };
+
+  if (btnReset) {
+    btnReset.onclick = () => {
+      if (confirm("Bạn có chắc chắn muốn đặt lại (xóa) toàn bộ kịch bản và dữ liệu thống kê?")) {
+        chrome.runtime.sendMessage({ action: "RESET_DATA" }, () => {
+          loadWorkflowsList();
+          loadDashboardStats();
+          alert("Đã đặt lại dữ liệu sạch thành công!");
+        });
+      }
+    };
+  }
 }
 
 function loadWorkflowsList() {
@@ -194,7 +212,7 @@ function loadWorkflowsList() {
     container.innerHTML = "";
     const list = Object.values(response.workflows);
     if (list.length === 0) {
-      container.innerHTML = `<div style="font-size:11px;color:#64748b;">Chưa có kịch bản nào. Hãy bấm Bắt đầu ghi để tạo!</div>`;
+      container.innerHTML = `<div style="font-size:11px;color:#64748b;padding:4px 0;">Chưa có kịch bản nào. Hãy nhập mã TTHC và bấm 'Bắt đầu Ghi thao tác' hoặc nạp file JSON!</div>`;
       return;
     }
     list.forEach((wf) => {
