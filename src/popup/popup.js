@@ -1,4 +1,4 @@
-// Controller for Extension Popup Dashboard & Workflow Management
+// Controller for Extension Popup Dashboard & Persistent Workflow Management
 
 const STATUS_GUIDE_DATA = [
   { code: 1, name: "Mới đăng ký", rule: "Kiểm tra đúng kênh; nộp sau 15h00 tính D0 ngày hôm sau." },
@@ -126,31 +126,45 @@ function setupRecorderControls() {
   const btnStop = document.getElementById("btn-stop-record");
   const msgEl = document.getElementById("rec-status-msg");
 
+  // Check persistent session on popup load
+  chrome.runtime.sendMessage({ action: "GET_RECORDING_SESSION" }, (res) => {
+    if (res && res.session && res.session.isActive) {
+      btnStart.style.display = "none";
+      btnStop.style.display = "block";
+      document.getElementById("rec-proc-code").value = res.session.procedureCode || "";
+      document.getElementById("rec-proc-name").value = res.session.procedureName || "";
+      msgEl.innerHTML = `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">🔴 ĐANG GHI NHẬN: Thanh công cụ đang mở trên trang web.</span>`;
+    }
+  });
+
   btnStart.onclick = async () => {
     const code = document.getElementById("rec-proc-code").value.trim();
     const name = document.getElementById("rec-proc-name").value.trim();
     if (!code) {
-      alert("Vui lòng nhập Mã TTHC trước khi ghi nhận!");
+      alert("Vui lòng nhập Mã TTHC trước khi bắt đầu!");
       return;
     }
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab) return;
-    chrome.tabs.sendMessage(tab.id, { action: "START_RECORDING", code, name }, () => {
+    chrome.runtime.sendMessage({ action: "START_RECORDING", code, name }, async () => {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab) {
+        chrome.tabs.sendMessage(tab.id, { action: "START_RECORDING", code, name });
+      }
       btnStart.style.display = "none";
       btnStop.style.display = "block";
-      msgEl.innerHTML = `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">🔴 Đang ghi nhận... Click vào nút bấm trên màn hình Một cửa.</span>`;
+      msgEl.innerHTML = `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">🔴 Đã bật ghi nhận! Thanh công cụ đã mở dưới mép trang web.</span>`;
     });
   };
 
   btnStop.onclick = async () => {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab) return;
-    chrome.tabs.sendMessage(tab.id, { action: "STOP_RECORDING" }, () => {
-      btnStart.style.display = "block";
-      btnStop.style.display = "none";
-      msgEl.innerHTML = `<span style="color:#16a34a;font-size:11.5px;font-weight:600;">✅ Đã lưu kịch bản thao tác thành công!</span>`;
-      loadWorkflowsList();
-    });
+    if (tab) {
+      chrome.tabs.sendMessage(tab.id, { action: "STOP_RECORDING" }, () => {
+        btnStart.style.display = "block";
+        btnStop.style.display = "none";
+        msgEl.innerHTML = `<span style="color:#16a34a;font-size:11.5px;font-weight:600;">✅ Đã dừng và lưu kịch bản!</span>`;
+        loadWorkflowsList();
+      });
+    }
   };
 }
 
