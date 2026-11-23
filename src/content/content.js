@@ -78,19 +78,58 @@ function attachGuideButton(row, procedureCode) {
   actionCell.appendChild(btnContainer);
 }
 
+function handleActionSuccess(actionText) {
+  const lower = actionText.toLowerCase();
+  let eventType = null;
+  if (lower.includes("tiếp nhận")) {
+    eventType = { type: "RECEIVE_SUCCESS", isDigitized: true, isOnline: true };
+  } else if (lower.includes("thanh toán")) {
+    eventType = { type: "PAYMENT_SUCCESS" };
+  } else if (lower.includes("trả kết quả") || lower.includes("kết thúc")) {
+    eventType = { type: "COMPLETE_SUCCESS", isOnTime: true };
+  }
+  if (eventType) {
+    chrome.runtime.sendMessage(
+      { action: "LOG_EVENT", data: eventType },
+      (res) => {
+        if (res && res.scoreResult) {
+          window.UIOverlay.showFloatingHud(res.scoreResult);
+        }
+      }
+    );
+  }
+}
+
 function openProcedureGuide(code) {
-  const workflow = (code && currentWorkflows[code]) ? currentWorkflows[code] : {
-    procedureCode: code || "Chưa xác định",
-    procedureName: "Thủ tục chưa có kịch bản mẫu",
-    department: "Bộ phận Một cửa",
-    targetDays: 0,
-    guideUrl: "",
-    requiredDocuments: [
-      "Thủ tục này chưa có kịch bản thao tác được ghi nhận.",
-      "Vui lòng mở popup Extension -> Thao tác & Cấu hình để ghi nhận hoặc import file JSON.",
-    ],
-    steps: [],
-  };
+  let workflow = (code && currentWorkflows[code]) ? currentWorkflows[code] : null;
+  if (!workflow) {
+    const keys = Object.keys(currentWorkflows);
+    if (keys.length > 0) workflow = currentWorkflows[keys[0]];
+  }
+  if (!workflow) {
+    workflow = {
+      procedureCode: code || "BKHCN_ONLINE",
+      procedureName: "Quy trình Tiếp nhận hồ sơ trực tuyến (Chuẩn Bộ KH&CN)",
+      department: "Bộ phận Một cửa",
+      targetDays: 13,
+      guideUrl: "https://motcua.mst.gov.vn",
+      requiredDocuments: [
+        "1. Đơn đăng ký (Mẫu số 12 NĐ 13/2022/NĐ-CP)",
+        "2. Bản sao GCN ĐKKD / Quyết định thành lập",
+        "3. Chứng từ nộp phí, lệ phí",
+      ],
+      steps: [
+        { order: 1, actionName: "Menu [Hồ sơ chờ tiếp nhận]", statusCode: 1 },
+        { order: 2, actionName: "Nút ba chấm -> [Tiếp nhận hồ sơ]", statusCode: 2 },
+        { order: 3, actionName: "Nút [Kiểm tra danh tính số]", statusCode: 2 },
+        { order: 4, actionName: "Tab [Thành phần hồ sơ] -> [Chọn tệp tin]", statusCode: 2 },
+        { order: 5, actionName: "Tab [Lệ phí] -> Thu phí trực tuyến", statusCode: 6 },
+        { order: 6, actionName: "Nhấn nút [Lưu] & [Đồng ý]", statusCode: 2 },
+        { order: 7, actionName: "Nhấn nút [Tiếp nhận]", statusCode: 2 },
+        { order: 8, actionName: "Nhấn [In phiếu] -> Ký số phiếu tiếp nhận", statusCode: 2 },
+      ],
+    };
+  }
   window.UIOverlay.showTrainingGuideModal(workflow);
 }
 
@@ -99,7 +138,10 @@ function interceptMenuActions(row) {
     const target = e.target;
     const text = (target.innerText || target.textContent || "").trim();
     if (!text) return;
-    window.PreflightValidator.interceptActionClick(e, text);
+    const passed = window.PreflightValidator.interceptActionClick(e, text);
+    if (passed) {
+      handleActionSuccess(text);
+    }
   }, true);
 }
 

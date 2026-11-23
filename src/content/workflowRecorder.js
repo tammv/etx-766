@@ -45,18 +45,65 @@ function stopRecording() {
   return currentRecordedProcedure;
 }
 
+function findInteractiveTarget(el) {
+  const interactive = el.closest(
+    "button, a, [role='button'], [role='tab'], input, select, .ant-btn, .btn"
+  );
+  return interactive || el;
+}
+
+function extractTargetText(el) {
+  const directText = el.innerText || el.textContent || "";
+  const clean = directText.replace(/\s+/g, " ").trim();
+  if (clean) return clean.slice(0, 50);
+  const val = el.value || el.getAttribute("title") ||
+    el.getAttribute("aria-label");
+  return (val || el.tagName.toLowerCase()).trim().slice(0, 50);
+}
+
+function buildRobustSelector(el, text) {
+  if (el.id && !el.id.includes(":") && !el.id.startsWith("rc-")) {
+    return `#${el.id}`;
+  }
+  const tag = el.tagName.toLowerCase();
+  const title = el.getAttribute("title");
+  if (title) return `${tag}[title="${title}"]`;
+  const aria = el.getAttribute("aria-label");
+  if (aria) return `${tag}[aria-label="${aria}"]`;
+
+  const isRow = !!el.closest("tr, .ant-table-row, .el-table__row");
+  if (isRow) {
+    return text ? `tr ${tag}:contains("${text}")` : `tr ${tag}`;
+  }
+  if (text) return `${tag}:contains("${text}")`;
+
+  if (el.className && typeof el.className === "string") {
+    const clsList = el.className.trim().split(/\s+/)
+      .filter((c) => !c.includes("hover") && !c.includes("active"));
+    if (clsList.length > 0) return `${tag}.${clsList.slice(0, 2).join(".")}`;
+  }
+  return tag;
+}
+
 function handleRecorderClick(event) {
   if (!isRecordingActive) return;
-  const el = event.target;
-  if (el.closest("#etx766-shadow-host")) return;
+  const rawEl = event.target;
+  if (rawEl.closest("#etx766-shadow-host")) return;
 
-  const rawText = (el.innerText || el.value || el.title || el.ariaLabel || "").trim();
-  const text = rawText.slice(0, 40);
+  const targetEl = findInteractiveTarget(rawEl);
+  const text = extractTargetText(targetEl);
   if (!text) return;
+
+  const tag = targetEl.tagName.toLowerCase();
+  const isRow = !!targetEl.closest("tr, .ant-table-row, .el-table__row");
+  const robustSel = buildRobustSelector(targetEl, text);
 
   const actionData = {
     name: text,
-    selector: getElementSelector(el),
+    targetText: text,
+    targetTag: tag,
+    selector: robustSel,
+    isTableRow: isRow,
     suggestedStatus: guessStatusFromText(text),
   };
 
@@ -161,7 +208,10 @@ function commitStepFromModal(actionData, modalBackdrop) {
     order: currentRecordedSteps.length + 1,
     actionName: actionData.name,
     statusCode: statusCode,
+    targetText: actionData.targetText || actionData.name,
+    targetTag: actionData.targetTag || "button",
     selector: actionData.selector,
+    isTableRow: !!actionData.isTableRow,
     requiresScan: chkScan ? chkScan.checked : false,
     requiresSignedResult: chkSign ? chkSign.checked : false,
     blockSecondSupplement: chkSupp ? chkSupp.checked : false,
@@ -169,7 +219,6 @@ function commitStepFromModal(actionData, modalBackdrop) {
   currentRecordedSteps.push(step);
   currentRecordedProcedure.steps = currentRecordedSteps;
 
-  // Persist session to chrome.storage
   chrome.storage.local.set({
     ETX_766_RECORDING_SESSION: {
       isActive: true,
@@ -180,8 +229,9 @@ function commitStepFromModal(actionData, modalBackdrop) {
   });
 
   const bannerCount = root.querySelector("#etx-banner-count");
-  if (bannerCount) bannerCount.innerText = `${currentRecordedSteps.length} bước đã gán`;
-
+  if (bannerCount) {
+    bannerCount.innerText = `${currentRecordedSteps.length} bước đã gán`;
+  }
   modalBackdrop.remove();
 }
 
@@ -220,15 +270,6 @@ function removeClickToMapModal() {
   const root = window.UIOverlay.ensureShadowRoot();
   const modal = root.querySelector("#etx766-map-modal");
   if (modal) modal.remove();
-}
-
-function getElementSelector(el) {
-  if (el.id) return `#${el.id}`;
-  if (el.className && typeof el.className === "string") {
-    const cls = el.className.trim().split(/\s+/)[0];
-    if (cls) return `.${cls}`;
-  }
-  return el.tagName.toLowerCase();
 }
 
 if (typeof window !== "undefined") {

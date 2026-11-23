@@ -157,6 +157,181 @@ async function handleResetData(sendResponse) {
   sendResponse({ success: true });
 }
 
+async function handleDeleteWorkflow(code, sendResponse) {
+  const data = await chrome.storage.local.get(STORAGE_WORKFLOWS);
+  const current = data[STORAGE_WORKFLOWS] || {};
+  if (current[code]) {
+    delete current[code];
+    await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: current });
+  }
+  sendResponse({ success: true, remaining: Object.keys(current).length });
+}
+
+function getPdfStandardWorkflows() {
+  return {
+    BKHCN_ONLINE: {
+      procedureCode: "BKHCN_ONLINE",
+      procedureName: "Tiếp nhận hồ sơ trực tuyến (Theo QĐ Bộ KH&CN)",
+      department: "Bộ phận Một cửa",
+      targetDays: 13,
+      requiredDocuments: [
+        "Đơn đăng ký sử dụng mã số mã vạch (Mẫu 12 NĐ 13/2022/NĐ-CP)",
+        "Bản sao GCN ĐKKD / Quyết định thành lập",
+        "Biên lai/chứng từ nộp lệ phí",
+      ],
+      steps: [
+        {
+          order: 1,
+          actionName: "Menu [Hồ sơ chờ tiếp nhận] -> [Mới đăng ký]",
+          statusCode: 1,
+          targetText: "Hồ sơ chờ tiếp nhận",
+          targetTag: "a",
+          selector: "a:contains('Hồ sơ chờ tiếp nhận')",
+        },
+        {
+          order: 2,
+          actionName: "Nút ba chấm -> [Tiếp nhận hồ sơ]",
+          statusCode: 2,
+          targetText: "Tiếp nhận hồ sơ",
+          targetTag: "button",
+          selector: "button:contains('Tiếp nhận hồ sơ')",
+          requiresScan: true,
+        },
+        {
+          order: 3,
+          actionName: "Nhấn nút [Kiểm tra danh tính số]",
+          statusCode: 2,
+          targetText: "Kiểm tra danh tính số",
+          targetTag: "button",
+          selector: "button:contains('Kiểm tra danh tính số')",
+        },
+        {
+          order: 4,
+          actionName: "Tab [Thành phần hồ sơ] -> [Chọn tệp tin] (Số hóa)",
+          statusCode: 2,
+          targetText: "Thành phần hồ sơ",
+          targetTag: "div",
+          selector: "[role='tab']:contains('Thành phần hồ sơ')",
+          requiresScan: true,
+        },
+        {
+          order: 5,
+          actionName: "Tab [Lệ phí] -> Kiểm tra & Thu phí trực tuyến",
+          statusCode: 6,
+          targetText: "Lệ phí",
+          targetTag: "div",
+          selector: "[role='tab']:contains('Lệ phí')",
+        },
+        {
+          order: 6,
+          actionName: "Nhấn [Lưu] & [Đồng ý]",
+          statusCode: 2,
+          targetText: "Lưu",
+          targetTag: "button",
+          selector: "button:contains('Lưu')",
+        },
+        {
+          order: 7,
+          actionName: "Nhấn nút [Tiếp nhận]",
+          statusCode: 2,
+          targetText: "Tiếp nhận",
+          targetTag: "button",
+          selector: "button:contains('Tiếp nhận')",
+          requiresScan: true,
+        },
+        {
+          order: 8,
+          actionName: "Nhấn [In phiếu] -> Ký số phiếu tiếp nhận/hẹn trả",
+          statusCode: 2,
+          targetText: "In phiếu",
+          targetTag: "button",
+          selector: "button:contains('In phiếu')",
+        },
+      ],
+    },
+    BKHCN_TRA_KQ: {
+      procedureCode: "BKHCN_TRA_KQ",
+      procedureName: "Xử lý, Số hóa kho dữ liệu & Trả kết quả",
+      department: "Bộ phận Một cửa",
+      targetDays: 1,
+      requiredDocuments: [
+        "File kết quả giải quyết TTHC điện tử có chữ ký số Lãnh đạo",
+      ],
+      steps: [
+        {
+          order: 1,
+          actionName: "Menu [Hồ sơ chờ trả kết quả] (Mã 9)",
+          statusCode: 9,
+          targetText: "Hồ sơ chờ trả kết quả",
+          targetTag: "a",
+          selector: "a:contains('Hồ sơ chờ trả kết quả')",
+        },
+        {
+          order: 2,
+          actionName: "Kiểm tra file kết quả ký số Lãnh đạo",
+          statusCode: 9,
+          targetText: "Kết quả xử lý",
+          targetTag: "div",
+          selector: "div:contains('Kết quả xử lý')",
+          requiresSignedResult: true,
+        },
+        {
+          order: 3,
+          actionName: "Nhấn [Lưu vào kho] dữ liệu điện tử công dân",
+          statusCode: 10,
+          targetText: "Lưu vào kho",
+          targetTag: "button",
+          selector: "button:contains('Lưu vào kho')",
+        },
+        {
+          order: 4,
+          actionName: "Nhấn [Kết thúc] -> [Đồng ý] để Trả kết quả",
+          statusCode: 10,
+          targetText: "Kết thúc",
+          targetTag: "button",
+          selector: "button:contains('Kết thúc')",
+          requiresSignedResult: true,
+        },
+      ],
+    },
+    BKHCN_BO_SUNG: {
+      procedureCode: "BKHCN_BO_SUNG",
+      procedureName: "Yêu cầu bổ sung hồ sơ (Kiểm soát 1 lần duy nhất)",
+      department: "Bộ phận Một cửa",
+      targetDays: 1,
+      requiredDocuments: ["Văn bản thông báo yêu cầu bổ sung giấy tờ"],
+      steps: [
+        {
+          order: 1,
+          actionName: "Nút ba chấm -> [Yêu cầu bổ sung]",
+          statusCode: 5,
+          targetText: "Yêu cầu bổ sung",
+          targetTag: "button",
+          selector: "button:contains('Yêu cầu bổ sung')",
+          blockSecondSupplement: true,
+        },
+        {
+          order: 2,
+          actionName: "Nhập Lý do, Nội dung & Tải tệp thông báo -> [Đồng ý]",
+          statusCode: 5,
+          targetText: "Đồng ý",
+          targetTag: "button",
+          selector: "button:contains('Đồng ý')",
+          blockSecondSupplement: true,
+        },
+      ],
+    },
+  };
+}
+
+async function handleLoadPdfWorkflows(sendResponse) {
+  const stdWorkflows = getPdfStandardWorkflows();
+  const data = await chrome.storage.local.get(STORAGE_WORKFLOWS);
+  const merged = { ...(data[STORAGE_WORKFLOWS] || {}), ...stdWorkflows };
+  await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: merged });
+  sendResponse({ success: true, count: Object.keys(stdWorkflows).length });
+}
+
 async function handleGetStats(sendResponse) {
   const data = await chrome.storage.local.get(STORAGE_STATS);
   const rawStats = data[STORAGE_STATS] || getInitialStats();
@@ -189,6 +364,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "SAVE_WORKFLOW") {
     handleSaveWorkflow(message.workflow, sendResponse);
+    return true;
+  }
+  if (message.action === "DELETE_WORKFLOW") {
+    handleDeleteWorkflow(message.code, sendResponse);
+    return true;
+  }
+  if (message.action === "LOAD_PDF_WORKFLOWS") {
+    handleLoadPdfWorkflows(sendResponse);
     return true;
   }
   if (message.action === "START_RECORDING") {

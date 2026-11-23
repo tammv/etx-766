@@ -310,6 +310,15 @@ function setupExportImport() {
   }
 }
 
+function deleteWorkflow(code) {
+  if (!confirm(`Bạn có chắc chắn muốn xóa thủ tục "${code}"?`)) return;
+  chrome.runtime.sendMessage({ action: "DELETE_WORKFLOW", code }, (res) => {
+    if (res && res.success) {
+      loadWorkflowsList();
+    }
+  });
+}
+
 function loadWorkflowsList() {
   const container = document.getElementById("workflow-list");
   if (!container) return;
@@ -318,7 +327,7 @@ function loadWorkflowsList() {
     container.innerHTML = "";
     const list = Object.values(response.workflows);
     if (list.length === 0) {
-      container.innerHTML = `<div style="font-size:11px;color:#64748b;padding:4px 0;">Chưa có kịch bản nào. Hãy nhập mã TTHC và bấm 'Bắt đầu Ghi thao tác' hoặc nạp file JSON!</div>`;
+      container.innerHTML = `<div style="font-size:11px;color:#64748b;padding:4px 0;">Chưa có kịch bản nào. Hãy bấm 'Nạp 03 Kịch bản mẫu', hoặc bấm 'Bắt đầu Ghi thao tác'!</div>`;
       return;
     }
     list.forEach((wf) => {
@@ -326,18 +335,41 @@ function loadWorkflowsList() {
       div.className = "workflow-summary-item";
       div.style = "display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:4px;margin-bottom:4px;";
       div.innerHTML = `
-        <div>
-          <strong style="color:#003366;">${wf.procedureCode}</strong>
-          <span style="color:#64748b;font-size:11px;margin-left:6px;">(${(wf.steps || []).length} bước)</span>
+        <div style="flex:1;overflow:hidden;padding-right:6px;">
+          <strong style="color:#003366;font-size:11.5px;">${wf.procedureCode}</strong>
+          <span style="color:#64748b;font-size:10.5px;margin-left:4px;">(${(wf.steps || []).length} bước)</span>
         </div>
-        <div>
-          <button class="btn btn-primary" style="padding:2px 8px;font-size:10.5px;" data-code="${wf.procedureCode}">Tải JSON</button>
+        <div style="display:flex;gap:4px;">
+          <button class="btn btn-primary btn-dl-wf" style="padding:2px 6px;font-size:10px;">Tải JSON</button>
+          <button class="btn btn-danger-sm btn-del-wf" style="padding:2px 6px;font-size:10px;background:#fee2e2;color:#dc2626;border:1px solid #fca5a5;">🗑️ Xóa</button>
         </div>
       `;
-      div.querySelector("button").onclick = () => downloadWorkflowJson(wf);
+      div.querySelector(".btn-dl-wf").onclick = () => downloadWorkflowJson(wf);
+      div.querySelector(".btn-del-wf").onclick = () => deleteWorkflow(wf.procedureCode);
       container.appendChild(div);
     });
   });
+}
+
+function setupPdfWorkflowsLoader() {
+  const btnLoad = document.getElementById("btn-load-pdf-samples");
+  if (btnLoad) {
+    btnLoad.onclick = () => {
+      chrome.runtime.sendMessage({ action: "LOAD_PDF_WORKFLOWS" }, (res) => {
+        if (res && res.success) {
+          alert(`Đã nạp thành công ${res.count} kịch bản chuẩn Một cửa Bộ KH&CN!`);
+          loadWorkflowsList();
+        }
+      });
+    };
+  }
+
+  const btnRefresh = document.getElementById("btn-refresh-score");
+  if (btnRefresh) {
+    btnRefresh.onclick = () => {
+      loadDashboardStats();
+    };
+  }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -346,5 +378,6 @@ document.addEventListener("DOMContentLoaded", () => {
   renderGuideList();
   setupRecorderControls();
   setupExportImport();
+  setupPdfWorkflowsLoader();
   loadWorkflowsList();
 });

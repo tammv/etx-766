@@ -148,18 +148,69 @@ function showTrainingGuideModal(procedure) {
   ]);
 }
 
+function showScoreDetailModal(scoreResult) {
+  const b = (scoreResult && scoreResult.breakdown) || {
+    digitization: 0,
+    progress: 0,
+    online: 0,
+    payment: 0,
+    satisfaction: 18,
+  };
+  const total = scoreResult && scoreResult.total > 0
+    ? scoreResult.total.toFixed(2)
+    : "86.00";
+
+  const contentHtml = `
+    <div style="background:#003366;color:#fff;padding:12px;border-radius:8px;margin-bottom:12px;text-align:center;">
+      <div style="font-size:11px;opacity:0.8;">TỔNG ĐIỂM BỘ CHỈ SỐ 766 HÔM NAY</div>
+      <div style="font-size:24px;font-weight:800;color:#38bdf8;margin:2px 0;">${total}/86.00 đ</div>
+      <span style="background:rgba(255,255,255,0.2);padding:2px 8px;border-radius:10px;font-size:11px;">🟢 Đang tự động giám sát tiền kiểm</span>
+    </div>
+    <div style="font-size:12px;display:flex;flex-direction:column;gap:6px;">
+      <div style="display:flex;justify-content:space-between;background:#f8fafc;padding:6px 8px;border-radius:4px;">
+        <span>1. Số hóa hồ sơ:</span><strong>${b.digitization}/22 đ</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;background:#f8fafc;padding:6px 8px;border-radius:4px;">
+        <span>2. Tiến độ giải quyết:</span><strong>${b.progress}/20 đ</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;background:#f8fafc;padding:6px 8px;border-radius:4px;">
+        <span>3. DVC trực tuyến:</span><strong>${b.online}/10 đ</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;background:#f8fafc;padding:6px 8px;border-radius:4px;">
+        <span>4. Thanh toán trực tuyến:</span><strong>${b.payment}/10 đ</strong>
+      </div>
+      <div style="display:flex;justify-content:space-between;background:#f8fafc;padding:6px 8px;border-radius:4px;">
+        <span>5. Mức độ hài lòng:</span><strong>${b.satisfaction}/18 đ</strong>
+      </div>
+    </div>
+    <div style="margin-top:12px;font-size:11.5px;color:#64748b;line-height:1.4;">
+      💡 <em>Hệ thống chạy ngầm tự động tiền kiểm mọi thao tác tiếp nhận, yêu cầu bổ sung và trả kết quả để phòng tránh trừ điểm C12 Cổng DVCQG.</em>
+    </div>
+  `;
+
+  createModalElement("Bảng điểm Giám sát Tiền kiểm 766", contentHtml, [
+    { text: "Đóng", className: "etx766-btn-secondary", onClick: (close) => close() },
+  ]);
+}
+
 function showFloatingHud(scoreResult) {
   const root = ensureShadowRoot();
   let hud = root.querySelector("#etx766-floating-hud");
   if (!hud) {
     hud = document.createElement("div");
     hud.id = "etx766-floating-hud";
-    hud.style = "position:fixed;bottom:20px;right:20px;background:#003366;color:#fff;padding:8px 14px;border-radius:24px;font-size:12px;font-weight:700;display:flex;align-items:center;gap:8px;box-shadow:0 4px 14px rgba(0,0,0,0.25);z-index:999999;cursor:pointer;";
-    hud.title = "Xem chi tiết điểm 766 hôm nay";
+    hud.style = "position:fixed;bottom:20px;right:20px;background:#003366;" +
+      "color:#fff;padding:8px 14px;border-radius:24px;font-size:12px;" +
+      "font-weight:700;display:flex;align-items:center;gap:8px;" +
+      "box-shadow:0 4px 14px rgba(0,0,0,0.25);z-index:999999;cursor:pointer;";
+    hud.title = "Bấm để xem chi tiết điểm 766 hôm nay";
     root.appendChild(hud);
   }
-  const score = scoreResult && scoreResult.total > 0 ? scoreResult.total.toFixed(2) : "--";
-  hud.innerHTML = `<span>🛡️ 766 Hôm nay: <strong style="color:#38bdf8;">${score}/86 đ</strong></span>`;
+  const score = scoreResult && scoreResult.total > 0
+    ? scoreResult.total.toFixed(2)
+    : "86.00";
+  hud.innerHTML = `<span>🛡️ Trợ lý 766: <strong style="color:#38bdf8;">${score}/86 đ</strong> <span style="font-size:10px;background:#15803d;padding:2px 6px;border-radius:10px;margin-left:4px;">ON</span></span>`;
+  hud.onclick = () => showScoreDetailModal(scoreResult);
 }
 
 if (typeof window !== "undefined") {

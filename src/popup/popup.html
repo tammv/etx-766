@@ -98,8 +98,11 @@
       <div class="config-card" style="margin-top:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <h4 style="margin:0;color:#003366;font-size:12.5px;">3. Danh sách Thủ tục đã nạp</h4>
-          <button id="btn-reset-data" class="btn btn-danger-sm" title="Xóa toàn bộ kịch bản và số liệu">Đặt lại</button>
+          <button id="btn-reset-data" class="btn btn-danger-sm" title="Xóa toàn bộ kịch bản và số liệu">Đặt lại tất cả</button>
         </div>
+        <button id="btn-load-pdf-samples" class="btn btn-secondary" style="font-size:11px;margin-bottom:8px;width:100%;background:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;font-weight:600;">
+          ⚡ Nạp 03 Kịch bản mẫu Một cửa (Bộ KH&CN chuẩn PDF)
+        </button>
         <div id="workflow-list" class="workflow-summary-list">
           <!-- Rendered dynamically -->
         </div>
@@ -108,6 +111,14 @@
 
     <!-- TAB 2: THEO DÕI CHẤM ĐIỂM & HƯỚNG DẪN NGHIỆP VỤ -->
     <section id="tab-scoring" class="tab-content">
+      <div style="background:#f0fdf4;border:1px solid #bbf7d0;padding:8px 10px;border-radius:6px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <div style="font-size:11.5px;font-weight:700;color:#166534;">🟢 Chế độ Tiền kiểm & Chấm điểm: ĐANG BẬT</div>
+          <div style="font-size:11px;color:#15803d;">Tự động giám sát khi mở bất kỳ trang web Một cửa.</div>
+        </div>
+        <button id="btn-refresh-score" class="btn btn-primary" style="padding:4px 8px;font-size:10.5px;">🔄 Quét trang</button>
+      </div>
+
       <div class="section-title">PHÂN BỔ ĐIỂM THEO 5 NHÓM CHỈ SỐ 766</div>
       <div class="score-bars-container">
         <div class="score-bar-group">
