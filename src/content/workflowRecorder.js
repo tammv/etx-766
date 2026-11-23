@@ -8,8 +8,11 @@ function isRecording() {
   return isRecordingActive;
 }
 
+let isExecutingBypassedClick = false;
+
 function executeBypassedClick(el) {
   if (!el) return;
+  isExecutingBypassedClick = true;
   setTimeout(() => {
     try {
       if (typeof el.click === "function") {
@@ -22,8 +25,12 @@ function executeBypassedClick(el) {
       }
     } catch (err) {
       // Ignored
+    } finally {
+      setTimeout(() => {
+        isExecutingBypassedClick = false;
+      }, 500);
     }
-  }, 30);
+  }, 40);
 }
 
 async function checkAndResumeSession() {
@@ -225,31 +232,39 @@ function guessStatusFromText(text) {
   return 2;
 }
 
+function isModalCurrentlyOpen() {
+  const host = document.getElementById("etx766-shadow-host");
+  return !!(host && host.shadowRoot &&
+    host.shadowRoot.querySelector(".etx766-overlay-backdrop"));
+}
+
+function prepareClickActionData(target, text) {
+  return {
+    name: text,
+    targetText: text,
+    targetTag: target.tagName.toLowerCase(),
+    selector: buildRobustSelector(target, text),
+    isTableRow: !!target.closest("tr, .ant-table-row"),
+    guessedStatus: guessStatusFromText(text),
+    targetElement: target,
+  };
+}
+
 function handleRecorderClick(event) {
-  if (!isRecordingActive || isClickInsideExtension(event)) return;
+  if (!isRecordingActive || isExecutingBypassedClick ||
+      isClickInsideExtension(event) || isModalCurrentlyOpen()) {
+    return;
+  }
   const rawTarget = event.target;
   const target = findInteractiveTarget(rawTarget);
   const text = extractTargetText(target);
-  if (!text || text.length < 2) return;
-  if (isDropdownOpener(target, text)) return;
+  if (!text || text.length < 2 || isDropdownOpener(target, text)) return;
 
   event.preventDefault();
   event.stopPropagation();
   event.stopImmediatePropagation();
 
-  const isRow = !!target.closest("tr, .ant-table-row");
-  const guessedStatus = guessStatusFromText(text);
-  const selector = buildRobustSelector(target, text);
-
-  showClickToMapModal({
-    name: text,
-    targetText: text,
-    targetTag: target.tagName.toLowerCase(),
-    selector,
-    isTableRow: isRow,
-    guessedStatus,
-    targetElement: target,
-  });
+  showClickToMapModal(prepareClickActionData(target, text));
 }
 
 function updateBannerStepCount() {

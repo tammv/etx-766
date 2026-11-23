@@ -1,6 +1,7 @@
 // Recorder Modal - Mapping actions to 10-state 766 workflow
 
 let activeMappingBackdrop = null;
+let activeKeyHandler = null;
 
 function getPreflightCheckList(statusCode) {
   return [
@@ -93,14 +94,28 @@ function buildPreflightBoxHtml(currentStatus, showAll) {
   `;
 }
 
+function buildModalFooterHtml() {
+  return `
+    <div class="etx766-modal-footer">
+      <button id="etx-btn-skip-modal" class="etx766-btn-secondary" ` +
+        `style="cursor:pointer;pointer-events:auto !important;">` +
+        `Bỏ qua click này</button>
+      <button id="etx-btn-save-step-modal" class="etx766-btn-primary" ` +
+        `style="cursor:pointer;pointer-events:auto !important;">` +
+        `➕ Xác nhận Lưu bước này</button>
+    </div>
+  `;
+}
+
 function buildMapModalHtml(actionData, currentStatus, showAll) {
   return `
-    <div class="etx766-modal-card" style="width:480px;">
+    <div class="etx766-modal-card" ` +
+      `style="width:480px;pointer-events:auto !important;">
       <div class="etx766-modal-header">
         <h3 style="margin:0;font-size:14px;">` +
           `📌 GÁN MÃ TRẠNG THÁI 766 CHO THAO TÁC</h3>
-        <span id="etx-close-map-btn" style="cursor:pointer;font-size:20px;">` +
-          `&times;</span>
+        <span id="etx-close-map-btn" style="cursor:pointer;font-size:22px;` +
+          `padding:2px 8px;line-height:1;">&times;</span>
       </div>
       <div class="etx766-modal-body" style="padding:16px;">
         ${buildTargetInfoHtml(actionData.targetText)}
@@ -108,23 +123,23 @@ function buildMapModalHtml(actionData, currentStatus, showAll) {
           <label style="font-weight:600;display:block;margin-bottom:4px;">` +
             `Ánh xạ vào Mã trạng thái (1 - 10):</label>
           <select id="etx-map-select-status" style="width:100%;padding:7px;` +
-            `border-radius:6px;border:1px solid #cbd5e1;font-size:13px;">
+            `border-radius:6px;border:1px solid #cbd5e1;font-size:13px;` +
+            `cursor:pointer;pointer-events:auto !important;">
             ${buildStatusOptionsHtml(currentStatus)}
           </select>
         </div>
         ${buildPreflightBoxHtml(currentStatus, showAll)}
       </div>
-      <div class="etx766-modal-footer">
-        <button id="etx-btn-skip-modal" class="etx766-btn-secondary">` +
-          `Bỏ qua click này</button>
-        <button id="etx-btn-save-step-modal" class="etx766-btn-primary">` +
-          `➕ Xác nhận Lưu bước này</button>
-      </div>
+      ${buildModalFooterHtml()}
     </div>
   `;
 }
 
 function removeClickToMapModal() {
+  if (activeKeyHandler) {
+    window.removeEventListener("keydown", activeKeyHandler, true);
+    activeKeyHandler = null;
+  }
   if (activeMappingBackdrop) {
     activeMappingBackdrop.remove();
     activeMappingBackdrop = null;
@@ -132,6 +147,8 @@ function removeClickToMapModal() {
   if (window.UIOverlay && window.UIOverlay.setHostPointerEvents) {
     window.UIOverlay.setHostPointerEvents(false);
   }
+  const host = document.getElementById("etx766-shadow-host");
+  if (host) host.style.pointerEvents = "none";
 }
 
 function collectPreflightValues(backdrop, statusCode) {
@@ -161,31 +178,59 @@ function setupSelectAndToggle(backdrop, state) {
   };
 }
 
-function bindModalCloseButtons(backdrop, close) {
-  backdrop.querySelector("#etx-close-map-btn").onclick = close;
-  backdrop.querySelector("#etx-btn-skip-modal").onclick = close;
+function bindModalActionButtons(backdrop, closeOnly, skipAndPass, onSave, st) {
+  const closeBtn = backdrop.querySelector("#etx-close-map-btn");
+  if (closeBtn) closeBtn.onclick = closeOnly;
+
+  const skipBtn = backdrop.querySelector("#etx-btn-skip-modal");
+  if (skipBtn) skipBtn.onclick = skipAndPass;
+
+  const saveBtn = backdrop.querySelector("#etx-btn-save-step-modal");
+  if (saveBtn) {
+    saveBtn.onclick = (e) => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      const vals = collectPreflightValues(backdrop, st.status);
+      removeClickToMapModal();
+      if (onSave) onSave(vals);
+    };
+  }
+}
+
+function setupEscapeKeyListener(closeOnly) {
+  activeKeyHandler = (e) => {
+    if (e.key === "Escape" || e.keyCode === 27) {
+      closeOnly(e);
+    }
+  };
+  window.addEventListener("keydown", activeKeyHandler, true);
 }
 
 function attachMapModalHandlers(backdrop, state, onSave, onSkip) {
   setupSelectAndToggle(backdrop, state);
-  const close = (e) => {
+  const closeOnly = (e) => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
     removeClickToMapModal();
-    if (onSkip) onSkip();
   };
-  bindModalCloseButtons(backdrop, close);
-  backdrop.querySelector("#etx-btn-save-step-modal").onclick = (e) => {
+  const skipAndPass = (e) => {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
-    const vals = collectPreflightValues(backdrop, state.status);
     removeClickToMapModal();
-    if (onSave) onSave(vals);
+    if (onSkip) onSkip(true);
   };
+
+  bindModalActionButtons(backdrop, closeOnly, skipAndPass, onSave, state);
+  backdrop.onclick = (e) => {
+    if (e.target === backdrop) closeOnly(e);
+  };
+  setupEscapeKeyListener(closeOnly);
 }
 
 function showClickToMapModal(actionData, onSave, onSkip) {
@@ -194,6 +239,9 @@ function showClickToMapModal(actionData, onSave, onSkip) {
   if (window.UIOverlay && window.UIOverlay.setHostPointerEvents) {
     window.UIOverlay.setHostPointerEvents(true);
   }
+  const host = document.getElementById("etx766-shadow-host");
+  if (host) host.style.pointerEvents = "auto";
+
   const state = {
     status: actionData.guessedStatus || 2,
     showAll: false,
