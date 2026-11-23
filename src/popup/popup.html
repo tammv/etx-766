@@ -19,51 +19,94 @@
       <span class="badge-status">● Giám sát ON</span>
     </header>
 
-    <!-- 3 Main Pillars Navigation -->
+    <!-- Navigation Tabs: Thao tác & Cấu hình LÊN ĐẦU TIÊN -->
     <nav class="nav-tabs">
-      <button class="tab-btn active" data-tab="tab-dashboard">📊 Dashboard</button>
+      <button class="tab-btn active" data-tab="tab-workflow">⚙️ Thao tác & Cấu hình</button>
       <button class="tab-btn" data-tab="tab-scoring">🎯 Chấm điểm & Hướng dẫn</button>
-      <button class="tab-btn" data-tab="tab-workflow">⚙️ Thao tác & Cấu hình</button>
+      <button class="tab-btn" data-tab="tab-dashboard">📊 Dashboard</button>
     </nav>
 
-    <!-- PILLAR 3: DASHBOARD TỔNG QUAN -->
-    <section id="tab-dashboard" class="tab-content active">
-      <div class="score-card">
-        <div class="score-label">ĐIỂM ĐÁNH GIÁ 766 HÔM NAY</div>
-        <div class="score-val"><span id="lbl-score">--</span><span class="score-max">/86 đ</span></div>
-        <div class="score-badge" id="lbl-tier">Chưa có dữ liệu</div>
+    <!-- TAB 1 (MẶC ĐỊNH ĐẦU TIÊN): THAO TÁC & CẤU HÌNH -->
+    <section id="tab-workflow" class="tab-content active">
+      <div class="config-card">
+        <h4 style="margin:0 0 6px;color:#003366;font-size:12.5px;">1. Ghi nhận Thao tác Cán bộ mẫu</h4>
+        <p class="config-desc">
+          Bấm 'Bắt đầu Ghi', sau đó click vào nút/menu trên web Một cửa để hộp thoại gán mã trạng thái 766 xuất hiện.
+        </p>
+        <div class="form-group">
+          <label>Mã thủ tục hành chính:</label>
+          <input type="text" id="rec-proc-code" placeholder="Nhập mã TTHC (VD: 1.013928)" />
+        </div>
+        <div class="form-group">
+          <label>Tên thủ tục:</label>
+          <input type="text" id="rec-proc-name" placeholder="Nhập tên thủ tục hành chính..." />
+        </div>
+        <div class="recorder-actions">
+          <button id="btn-start-record" class="btn btn-record">🔴 Bắt đầu Ghi thao tác</button>
+          <button id="btn-stop-record" class="btn btn-success" style="display:none;width:100%;">
+            ⏹ Hoàn thành, Lưu & Tải xuống JSON
+          </button>
+        </div>
+        <div id="rec-status-msg" class="status-msg"></div>
+
+        <!-- Live Step List during recording -->
+        <div id="rec-live-steps-container" style="display:none;margin-top:10px;padding:8px;background:#f8fafc;border-radius:6px;border:1px dashed #cbd5e1;">
+          <div style="font-size:11.5px;font-weight:700;color:#003366;margin-bottom:4px;">
+            Các bước vừa gán mã: (<span id="lbl-live-step-count">0</span> bước)
+          </div>
+          <div id="rec-live-step-list" style="font-size:11.5px;max-height:100px;overflow-y:auto;">
+            <!-- Rendered dynamically -->
+          </div>
+        </div>
+
+        <!-- Direct step adder (fallback if not clicking on web) -->
+        <div id="rec-manual-step-box" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0;">
+          <label style="font-size:11px;font-weight:600;color:#475569;">Hoặc thêm bước nhanh tại đây:</label>
+          <div style="display:flex;gap:4px;margin-top:4px;">
+            <input type="text" id="manual-step-name" placeholder="Tên thao tác (VD: Tiếp nhận)" style="flex:1;padding:5px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;" />
+            <select id="manual-step-status" style="padding:5px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;">
+              <option value="2">Mã 2 - Tiếp nhận</option>
+              <option value="3">Mã 3 - Không tiếp nhận</option>
+              <option value="4">Mã 4 - Đang xử lý</option>
+              <option value="5">Mã 5 - Bổ sung</option>
+              <option value="6">Mã 6 - Yêu cầu NVTC</option>
+              <option value="7">Mã 7 - Rút hồ sơ</option>
+              <option value="8">Mã 8 - Từ chối</option>
+              <option value="9">Mã 9 - Đã xử lý xong</option>
+              <option value="10">Mã 10 - Trả kết quả</option>
+            </select>
+            <button id="btn-manual-add-step" class="btn btn-primary" style="padding:4px 8px;font-size:11px;">+ Thêm</button>
+          </div>
+        </div>
       </div>
 
-      <div class="metrics-grid">
-        <div class="metric-item">
-          <span class="metric-name">Số hóa hồ sơ (22đ)</span>
-          <strong class="metric-val" id="lbl-digitized">0%</strong>
-          <span class="metric-score" id="lbl-score-dig">0/22 đ</span>
+      <div class="config-card" style="margin-top:12px;">
+        <h4 style="margin:0 0 6px;color:#003366;font-size:12.5px;">2. Xuất & Nhập Kịch bản Thao tác</h4>
+        <p class="config-desc">
+          Xuất dữ liệu thao tác ra file JSON để chia sẻ toàn cơ quan hoặc tải lên máy chủ tập trung.
+        </p>
+        <div class="export-import-row">
+          <button id="btn-export-json" class="btn btn-primary" style="flex:1;">📤 Xuất tất cả (JSON)</button>
+          <label class="btn btn-secondary" style="flex:1;text-align:center;cursor:pointer;">
+            📥 Nhập file JSON
+            <input type="file" id="file-import-json" accept=".json" style="display:none;" />
+          </label>
         </div>
-        <div class="metric-item">
-          <span class="metric-name">Thanh toán online (10đ)</span>
-          <strong class="metric-val" id="lbl-payment">0%</strong>
-          <span class="metric-score" id="lbl-score-pay">0/10 đ</span>
-        </div>
-        <div class="metric-item">
-          <span class="metric-name">Nộp trực tuyến (10đ)</span>
-          <strong class="metric-val" id="lbl-online">0%</strong>
-          <span class="metric-score" id="lbl-score-online">0/10 đ</span>
-        </div>
-        <div class="metric-item">
-          <span class="metric-name">Tiến độ đúng hạn (20đ)</span>
-          <strong class="metric-val" id="lbl-ontime">0%</strong>
-          <span class="metric-score" id="lbl-score-prog">0/20 đ</span>
-        </div>
+        <div id="import-status-msg" class="status-msg"></div>
       </div>
 
-      <div class="section-title">🚨 HỒ SƠ CẦN ĐÔN ĐỐC TRƯỚC 16H30 HÔM NAY</div>
-      <div id="warning-list" class="warning-list">
-        <!-- Rendered dynamically -->
+      <div class="config-card" style="margin-top:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <h4 style="margin:0;color:#003366;font-size:12.5px;">3. Danh sách Thủ tục đã nạp</h4>
+          <button id="btn-reset-data" class="btn btn-danger-sm" title="Xóa toàn bộ kịch bản và số liệu">Đặt lại</button>
+        </div>
+        <div id="workflow-list" class="workflow-summary-list">
+          <!-- Rendered dynamically -->
+        </div>
       </div>
     </section>
 
-    <!-- PILLAR 2: THEO DÕI CHẤM ĐIỂM & HƯỚNG DẪN NGHIỆP VỤ -->
+    <!-- TAB 2: THEO DÕI CHẤM ĐIỂM & HƯỚNG DẪN NGHIỆP VỤ -->
     <section id="tab-scoring" class="tab-content">
       <div class="section-title">PHÂN BỔ ĐIỂM THEO 5 NHÓM CHỈ SỐ 766</div>
       <div class="score-bars-container">
@@ -114,51 +157,40 @@
       </div>
     </section>
 
-    <!-- PILLAR 1: CẤU HÌNH: GHI LẠI THAO TÁC, XUẤT & IMPORT -->
-    <section id="tab-workflow" class="tab-content">
-      <div class="config-card">
-        <h4 style="margin:0 0 6px;color:#003366;font-size:12.5px;">1. Ghi nhận Thao tác Cán bộ mẫu</h4>
-        <p class="config-desc">
-          Bật chế độ ghi nhận, sau đó thao tác trên màn hình Một cửa. Extension tự động bắt click và gán vào 10 mã trạng thái.
-        </p>
-        <div class="form-group">
-          <label>Mã thủ tục hành chính:</label>
-          <input type="text" id="rec-proc-code" placeholder="Nhập mã TTHC (VD: 1.013928)" />
-        </div>
-        <div class="form-group">
-          <label>Tên thủ tục:</label>
-          <input type="text" id="rec-proc-name" placeholder="Nhập tên thủ tục hành chính..." />
-        </div>
-        <div class="recorder-actions">
-          <button id="btn-start-record" class="btn btn-record">🔴 Bắt đầu Ghi thao tác</button>
-          <button id="btn-stop-record" class="btn btn-secondary" style="display:none;">⏹ Dừng & Lưu kịch bản</button>
-        </div>
-        <div id="rec-status-msg" class="status-msg"></div>
+    <!-- TAB 3: DASHBOARD TỔNG QUAN -->
+    <section id="tab-dashboard" class="tab-content">
+      <div class="score-card">
+        <div class="score-label">ĐIỂM ĐÁNH GIÁ 766 HÔM NAY</div>
+        <div class="score-val"><span id="lbl-score">--</span><span class="score-max">/86 đ</span></div>
+        <div class="score-badge" id="lbl-tier">Chưa có dữ liệu</div>
       </div>
 
-      <div class="config-card" style="margin-top:12px;">
-        <h4 style="margin:0 0 6px;color:#003366;font-size:12.5px;">2. Xuất & Nhập Kịch bản Thao tác</h4>
-        <p class="config-desc">
-          Xuất dữ liệu thao tác ra file JSON để chia sẻ toàn cơ quan hoặc tải lên máy chủ tập trung.
-        </p>
-        <div class="export-import-row">
-          <button id="btn-export-json" class="btn btn-primary" style="flex:1;">📤 Xuất thao tác (JSON)</button>
-          <label class="btn btn-secondary" style="flex:1;text-align:center;cursor:pointer;">
-            📥 Nhập thao tác
-            <input type="file" id="file-import-json" accept=".json" style="display:none;" />
-          </label>
+      <div class="metrics-grid">
+        <div class="metric-item">
+          <span class="metric-name">Số hóa hồ sơ (22đ)</span>
+          <strong class="metric-val" id="lbl-digitized">0%</strong>
+          <span class="metric-score" id="lbl-score-dig">0/22 đ</span>
         </div>
-        <div id="import-status-msg" class="status-msg"></div>
+        <div class="metric-item">
+          <span class="metric-name">Thanh toán online (10đ)</span>
+          <strong class="metric-val" id="lbl-payment">0%</strong>
+          <span class="metric-score" id="lbl-score-pay">0/10 đ</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-name">Nộp trực tuyến (10đ)</span>
+          <strong class="metric-val" id="lbl-online">0%</strong>
+          <span class="metric-score" id="lbl-score-online">0/10 đ</span>
+        </div>
+        <div class="metric-item">
+          <span class="metric-name">Tiến độ đúng hạn (20đ)</span>
+          <strong class="metric-val" id="lbl-ontime">0%</strong>
+          <span class="metric-score" id="lbl-score-prog">0/20 đ</span>
+        </div>
       </div>
 
-      <div class="config-card" style="margin-top:12px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <h4 style="margin:0;color:#003366;font-size:12.5px;">3. Danh sách Thủ tục đã nạp</h4>
-          <button id="btn-reset-data" class="btn btn-danger-sm" title="Xóa toàn bộ kịch bản và số liệu">Đặt lại</button>
-        </div>
-        <div id="workflow-list" class="workflow-summary-list">
-          <!-- Rendered dynamically -->
-        </div>
+      <div class="section-title">🚨 HỒ SƠ CẦN ĐÔN ĐỐC TRƯỚC 16H30 HÔM NAY</div>
+      <div id="warning-list" class="warning-list">
+        <!-- Rendered dynamically -->
       </div>
     </section>
   </div>

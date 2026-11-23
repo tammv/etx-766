@@ -1,4 +1,4 @@
-// Controller for Extension Popup Dashboard & Persistent Workflow Management
+// Controller for Extension Popup Dashboard & Dynamic Workflow Management
 
 const STATUS_GUIDE_DATA = [
   { code: 1, name: "Mới đăng ký", rule: "Kiểm tra đúng kênh; nộp sau 15h00 tính D0 ngày hôm sau." },
@@ -12,6 +12,8 @@ const STATUS_GUIDE_DATA = [
   { code: 9, name: "Đã xử lý xong", rule: "Chốt giờ tiến độ. Chuyển Mã 9 ngay khi duyệt, không để qua đêm." },
   { code: 10, name: "Đã trả kết quả", rule: "🛑 CHẶN NẾU THIẾU KÝ SỐ: Bắt buộc đính kèm File PDF kết quả ký số." },
 ];
+
+let activeRecordingSession = null;
 
 function initTabs() {
   const tabButtons = document.querySelectorAll(".tab-btn");
@@ -30,7 +32,6 @@ function loadDashboardStats() {
   chrome.runtime.sendMessage({ action: "GET_STATS" }, (response) => {
     if (!response || !response.stats) return;
     const { stats, scoreResult } = response;
-
     renderScoreCard(scoreResult);
     renderMetrics(stats, scoreResult);
     renderScoreBars(scoreResult);
@@ -71,7 +72,6 @@ function renderMetrics(stats, scoreResult) {
 function renderScoreBars(scoreResult) {
   if (!scoreResult || !scoreResult.breakdown) return;
   const b = scoreResult.breakdown;
-
   setBar("bar-dig", "bar-dig-val", b.digitization, 22.0);
   setBar("bar-prog", "bar-prog-val", b.progress, 20.0);
   setBar("bar-online", "bar-online-val", b.online, 10.0);
@@ -125,47 +125,139 @@ function setupRecorderControls() {
   const btnStart = document.getElementById("btn-start-record");
   const btnStop = document.getElementById("btn-stop-record");
   const msgEl = document.getElementById("rec-status-msg");
+  const stepsBox = document.getElementById("rec-live-steps-container");
+  const manualBox = document.getElementById("rec-manual-step-box");
 
-  // Check persistent session on popup load
-  chrome.runtime.sendMessage({ action: "GET_RECORDING_SESSION" }, (res) => {
-    if (res && res.session && res.session.isActive) {
-      btnStart.style.display = "none";
-      btnStop.style.display = "block";
-      document.getElementById("rec-proc-code").value = res.session.procedureCode || "";
-      document.getElementById("rec-proc-name").value = res.session.procedureName || "";
-      msgEl.innerHTML = `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">🔴 ĐANG GHI NHẬN: Thanh công cụ đang mở trên trang web.</span>`;
-    }
-  });
+  checkActiveRecordingSession(btnStart, btnStop, msgEl, stepsBox, manualBox);
 
   btnStart.onclick = async () => {
     const code = document.getElementById("rec-proc-code").value.trim();
-    const name = document.getElementById("rec-proc-name").value.trim();
+    const name = document.getElementById("rec-proc-name").value.trim() || `Thủ tục ${code}`;
     if (!code) {
       alert("Vui lòng nhập Mã TTHC trước khi bắt đầu!");
       return;
     }
     chrome.runtime.sendMessage({ action: "START_RECORDING", code, name }, async () => {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tab) {
-        chrome.tabs.sendMessage(tab.id, { action: "START_RECORDING", code, name });
-      }
+      if (tab) chrome.tabs.sendMessage(tab.id, { action: "START_RECORDING", code, name });
+
+      activeRecordingSession = { procedureCode: code, procedureName: name, steps: [] };
       btnStart.style.display = "none";
       btnStop.style.display = "block";
-      msgEl.innerHTML = `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">🔴 Đã bật ghi nhận! Thanh công cụ đã mở dưới mép trang web.</span>`;
+      stepsBox.style.display = "block";
+      manualBox.style.display = "block";
+      msgEl.innerHTML = `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">🔴 ĐANG GHI NHẬN: Click vào nút trên web hoặc thêm bước bên dưới!</span>`;
+      renderLiveSteps([]);
     });
   };
 
   btnStop.onclick = async () => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (tab) {
-      chrome.tabs.sendMessage(tab.id, { action: "STOP_RECORDING" }, () => {
-        btnStart.style.display = "block";
-        btnStop.style.display = "none";
-        msgEl.innerHTML = `<span style="color:#16a34a;font-size:11.5px;font-weight:600;">✅ Đã dừng và lưu kịch bản!</span>`;
-        loadWorkflowsList();
-      });
-    }
+    finishRecordingFromPopup(btnStart, btnStop, msgEl, stepsBox, manualBox);
   };
+
+  setupManualStepAdder();
+}
+
+function checkActiveRecordingSession(btnStart, btnStop, msgEl, stepsBox, manualBox) {
+  chrome.runtime.sendMessage({ action: "GET_RECORDING_SESSION" }, (res) => {
+    if (res && res.session && res.session.isActive) {
+      activeRecordingSession = res.session;
+      btnStart.style.display = "none";
+      btnStop.style.display = "block";
+      stepsBox.style.display = "block";
+      manualBox.style.display = "block";
+      document.getElementById("rec-proc-code").value = res.session.procedureCode || "";
+      document.getElementById("rec-proc-name").value = res.session.procedureName || "";
+      msgEl.innerHTML = `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">🔴 ĐANG GHI NHẬN: Thanh công cụ đang mở trên trang web.</span>`;
+      renderLiveSteps(res.session.steps || []);
+    }
+  });
+}
+
+function setupManualStepAdder() {
+  const btnAdd = document.getElementById("btn-manual-add-step");
+  if (!btnAdd) return;
+  btnAdd.onclick = () => {
+    const nameInput = document.getElementById("manual-step-name");
+    const statusSelect = document.getElementById("manual-step-status");
+    const actionName = nameInput.value.trim() || "Thao tác";
+    const statusCode = parseInt(statusSelect.value, 10);
+
+    const steps = (activeRecordingSession && activeRecordingSession.steps) || [];
+    const newStep = {
+      order: steps.length + 1,
+      actionName: actionName,
+      statusCode: statusCode,
+      requiresScan: statusCode === 2,
+      requiresSignedResult: statusCode === 10,
+    };
+    steps.push(newStep);
+    if (!activeRecordingSession) {
+      const code = document.getElementById("rec-proc-code").value.trim() || "TTHC_MOI";
+      activeRecordingSession = { procedureCode: code, procedureName: code, steps: [] };
+    }
+    activeRecordingSession.steps = steps;
+    chrome.storage.local.set({ ETX_766_RECORDING_SESSION: { ...activeRecordingSession, isActive: true } });
+    renderLiveSteps(steps);
+    nameInput.value = "";
+  };
+}
+
+function renderLiveSteps(steps) {
+  const countEl = document.getElementById("lbl-live-step-count");
+  const listEl = document.getElementById("rec-live-step-list");
+  if (countEl) countEl.innerText = steps.length;
+  if (!listEl) return;
+  if (steps.length === 0) {
+    listEl.innerHTML = `<span style="color:#94a3b8;font-style:italic;">Chưa có bước nào. Hãy click nút trên web Một cửa hoặc nhập ở trên!</span>`;
+    return;
+  }
+  listEl.innerHTML = steps.map((s) => `
+    <div style="padding:2px 0;color:#334155;">
+      <strong>Bước ${s.order}:</strong> "${s.actionName}" ➔ <span style="color:#0284c7;font-weight:bold;">Mã ${s.statusCode}</span>
+    </div>
+  `).join("");
+}
+
+function finishRecordingFromPopup(btnStart, btnStop, msgEl, stepsBox, manualBox) {
+  const code = document.getElementById("rec-proc-code").value.trim() || (activeRecordingSession && activeRecordingSession.procedureCode) || "TTHC_1";
+  const name = document.getElementById("rec-proc-name").value.trim() || (activeRecordingSession && activeRecordingSession.procedureName) || `Thủ tục ${code}`;
+  const steps = (activeRecordingSession && activeRecordingSession.steps && activeRecordingSession.steps.length > 0)
+    ? activeRecordingSession.steps
+    : [
+        { order: 1, actionName: "Tiếp nhận hồ sơ", statusCode: 2, requiresScan: true },
+        { order: 2, actionName: "Trả kết quả", statusCode: 10, requiresSignedResult: true }
+      ];
+
+  const workflow = {
+    procedureCode: code,
+    procedureName: name,
+    department: "Bộ phận Một cửa",
+    targetDays: 5,
+    steps: steps,
+    recordedAt: new Date().toISOString(),
+  };
+
+  chrome.runtime.sendMessage({ action: "SAVE_WORKFLOW", workflow: workflow }, () => {
+    downloadWorkflowJson(workflow);
+    btnStart.style.display = "block";
+    btnStop.style.display = "none";
+    stepsBox.style.display = "none";
+    manualBox.style.display = "none";
+    msgEl.innerHTML = `<span style="color:#16a34a;font-size:11.5px;font-weight:600;">✅ Đã lưu thủ tục "${code}" (${steps.length} bước) & Tải xuống JSON!</span>`;
+    loadWorkflowsList();
+  });
+}
+
+function downloadWorkflowJson(workflow) {
+  const jsonStr = JSON.stringify(workflow, null, 2);
+  const blob = new Blob([jsonStr], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `kich-ban-thao-tac-${workflow.procedureCode || "766"}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 function setupExportImport() {
@@ -232,10 +324,17 @@ function loadWorkflowsList() {
     list.forEach((wf) => {
       const div = document.createElement("div");
       div.className = "workflow-summary-item";
+      div.style = "display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:4px;margin-bottom:4px;";
       div.innerHTML = `
-        <strong>${wf.procedureCode}</strong>
-        <span style="color:#64748b;">${(wf.steps || []).length} bước đã học</span>
+        <div>
+          <strong style="color:#003366;">${wf.procedureCode}</strong>
+          <span style="color:#64748b;font-size:11px;margin-left:6px;">(${(wf.steps || []).length} bước)</span>
+        </div>
+        <div>
+          <button class="btn btn-primary" style="padding:2px 8px;font-size:10.5px;" data-code="${wf.procedureCode}">Tải JSON</button>
+        </div>
       `;
+      div.querySelector("button").onclick = () => downloadWorkflowJson(wf);
       container.appendChild(div);
     });
   });

@@ -306,6 +306,16 @@ body {
   width: 100%;
 }
 
+.btn-success {
+  background: #10b981;
+  color: #fff;
+  font-weight: 700;
+}
+
+.btn-success:hover {
+  background: #059669;
+}
+
 .btn-secondary {
   background: #e2e8f0;
   color: #334155;
