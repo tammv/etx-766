@@ -39,7 +39,7 @@ function createModalElement(title, contentHtml, buttons) {
   `;
 
   card.querySelector(".etx766-close-btn").onclick = () => {
-    root.removeChild(backdrop);
+    backdrop.remove();
   };
 
   const footer = card.querySelector(".etx766-modal-footer");
@@ -48,7 +48,7 @@ function createModalElement(title, contentHtml, buttons) {
     buttonEl.className = btn.className || "etx766-btn-secondary";
     buttonEl.innerText = btn.text;
     buttonEl.onclick = () => {
-      btn.onClick(() => root.removeChild(backdrop));
+      btn.onClick(() => backdrop.remove());
     };
     footer.appendChild(buttonEl);
   });
@@ -67,7 +67,7 @@ function showPreflightBlockModal(title, message, details) {
       </div>
     </div>
     <div style="background:#f8fafc;padding:12px;border-radius:6px;font-size:12.5px;">
-      <strong>Chi tiết tiền kiểm:</strong>
+      <strong>Chi tiết tiền kiểm bắt buộc:</strong>
       <ul style="margin:6px 0 0;padding-left:18px;">
         ${details.map((d) => `<li>${d}</li>`).join("")}
       </ul>
@@ -75,7 +75,7 @@ function showPreflightBlockModal(title, message, details) {
   `;
   createModalElement(title, contentHtml, [
     {
-      text: "Đã hiểu - Để tôi sửa",
+      text: "Đã hiểu - Để tôi bổ sung ngay",
       className: "etx766-btn-primary",
       onClick: (close) => close(),
     },
@@ -85,6 +85,7 @@ function showPreflightBlockModal(title, message, details) {
 function showTrainingGuideModal(procedure) {
   const title = `Hướng dẫn TTHC: ${procedure.procedureCode}`;
   const reqDocs = procedure.requiredDocuments || [];
+  const steps = procedure.steps || [];
   const contentHtml = `
     <div style="margin-bottom:12px;">
       <h4 style="margin:0 0 4px;color:#003366;">${procedure.procedureName}</h4>
@@ -92,19 +93,19 @@ function showTrainingGuideModal(procedure) {
     </div>
     <div class="etx766-alert-box etx766-alert-success">
       <div>
-        <strong>📌 Hướng dẫn thao tác chuẩn 10 trạng thái:</strong>
-        <p style="margin:4px 0 0;">Thời hạn giải quyết chuẩn: ${procedure.targetDays} ngày làm việc.</p>
+        <strong>📌 Chuẩn thời gian xử lý: ${procedure.targetDays} ngày làm việc</strong>
+        <p style="margin:4px 0 0;">Quy trình chuẩn gồm ${steps.length} bước đã học.</p>
       </div>
     </div>
     <div style="margin-top:10px;">
-      <strong>Thành phần giấy tờ bắt buộc:</strong>
-      <ul style="margin:6px 0;padding-left:18px;font-size:13px;">
+      <strong>Checklist giấy tờ bắt buộc:</strong>
+      <ul style="margin:6px 0;padding-left:18px;font-size:12.5px;">
         ${reqDocs.map((doc) => `<li>${doc}</li>`).join("")}
       </ul>
     </div>
     <div style="margin-top:14px;">
       <a href="${procedure.guideUrl}" target="_blank" style="color:#0066cc;font-weight:600;text-decoration:none;">
-        👉 Mở 1 link tài liệu / video hướng dẫn chi tiết
+        👉 Mở 1 Link tài liệu / video hướng dẫn
       </a>
     </div>
   `;
@@ -117,11 +118,26 @@ function showTrainingGuideModal(procedure) {
   ]);
 }
 
+function showFloatingHud(scoreResult) {
+  const root = ensureShadowRoot();
+  let hud = root.querySelector("#etx766-floating-hud");
+  if (!hud) {
+    hud = document.createElement("div");
+    hud.id = "etx766-floating-hud";
+    hud.style = "position:fixed;bottom:20px;right:20px;background:#003366;color:#fff;padding:8px 14px;border-radius:24px;font-size:12px;font-weight:700;display:flex;align-items:center;gap:8px;box-shadow:0 4px 14px rgba(0,0,0,0.25);z-index:999999;cursor:pointer;";
+    hud.title = "Click để xem chi tiết điểm 766 hôm nay";
+    root.appendChild(hud);
+  }
+  const score = scoreResult ? scoreResult.total : "78.50";
+  hud.innerHTML = `<span>🛡️ 766 Hôm nay: <strong style="color:#38bdf8;">${score}/86 đ</strong> 🟢</span>`;
+}
+
 if (typeof window !== "undefined") {
   window.UIOverlay = {
     ensureShadowRoot,
     createModalElement,
     showPreflightBlockModal,
     showTrainingGuideModal,
+    showFloatingHud,
   };
 }

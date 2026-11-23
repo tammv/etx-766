@@ -1,4 +1,4 @@
-// Background service worker for message routing, telemetry and storage
+// Background service worker for 766 scoring, recording, export/import
 
 const STORAGE_WORKFLOWS = "ETX_766_WORKFLOWS";
 const STORAGE_STATS = "ETX_766_DAILY_STATS";
@@ -75,12 +75,13 @@ function getInitialStats() {
   const todayStr = new Date().toISOString().split("T")[0];
   return {
     date: todayStr,
-    totalReceived: 18,
-    digitizedReceived: 18,
-    onlineDossiers: 16,
-    onlinePayments: 14,
-    onTimeCompleted: 15,
-    totalCompleted: 15,
+    totalReceived: 24,
+    digitizedReceived: 22,
+    onlineDossiers: 20,
+    onlinePayments: 18,
+    onTimeCompleted: 19,
+    totalCompleted: 20,
+    satisfactionScore: 18.0,
     warningDossiers: [
       {
         dossierId: "H20.7-251204-0001",
@@ -98,20 +99,48 @@ function getInitialStats() {
   };
 }
 
+function computeScoreBreakdown(stats) {
+  const rec = stats.totalReceived || 1;
+  const comp = stats.totalCompleted || 1;
+
+  const onlineScore = ((stats.onlineDossiers || 0) / rec) * 10.0;
+  const paymentScore = ((stats.onlinePayments || 0) / rec) * 10.0;
+  const digScore = ((stats.digitizedReceived || 0) / rec) * 22.0;
+  const progScore = ((stats.onTimeCompleted || 0) / comp) * 20.0;
+  const satScore = stats.satisfactionScore || 18.0;
+
+  const total = onlineScore + paymentScore + digScore + progScore + satScore;
+  const roundedTotal = Math.round(total * 100) / 100;
+
+  let tier = "Yếu (<50)";
+  if (roundedTotal >= 80) tier = "Xuất sắc (>=80)";
+  else if (roundedTotal >= 70) tier = "Khá (70-<80)";
+  else if (roundedTotal >= 50) tier = "Trung bình (50-<70)";
+
+  return {
+    total: roundedTotal,
+    maxScore: 86.0,
+    tier,
+    breakdown: {
+      online: Math.round(onlineScore * 100) / 100,
+      payment: Math.round(paymentScore * 100) / 100,
+      digitization: Math.round(digScore * 100) / 100,
+      progress: Math.round(progScore * 100) / 100,
+      satisfaction: Math.round(satScore * 100) / 100,
+    },
+  };
+}
+
 chrome.runtime.onInstalled.addListener(async () => {
   const data = await chrome.storage.local.get([
     STORAGE_WORKFLOWS,
     STORAGE_STATS,
   ]);
   if (!data[STORAGE_WORKFLOWS]) {
-    await chrome.storage.local.set({
-      [STORAGE_WORKFLOWS]: SAMPLE_WORKFLOWS,
-    });
+    await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: SAMPLE_WORKFLOWS });
   }
   if (!data[STORAGE_STATS]) {
-    await chrome.storage.local.set({
-      [STORAGE_STATS]: getInitialStats(),
-    });
+    await chrome.storage.local.set({ [STORAGE_STATS]: getInitialStats() });
   }
 });
 
@@ -128,9 +157,35 @@ async function handleSaveWorkflow(workflow, sendResponse) {
   sendResponse({ success: true });
 }
 
+async function handleExportWorkflows(sendResponse) {
+  const data = await chrome.storage.local.get(STORAGE_WORKFLOWS);
+  const payload = {
+    version: "1.0.0",
+    exportedAt: new Date().toISOString(),
+    workflows: data[STORAGE_WORKFLOWS] || {},
+  };
+  sendResponse({ success: true, jsonString: JSON.stringify(payload, null, 2) });
+}
+
+async function handleImportWorkflows(jsonString, sendResponse) {
+  try {
+    const parsed = JSON.parse(jsonString);
+    const workflowsToImport = parsed.workflows || parsed;
+    const data = await chrome.storage.local.get(STORAGE_WORKFLOWS);
+    const merged = { ...(data[STORAGE_WORKFLOWS] || {}), ...workflowsToImport };
+    await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: merged });
+    const count = Object.keys(workflowsToImport).length;
+    sendResponse({ success: true, importedCount: count });
+  } catch (err) {
+    sendResponse({ success: false, error: err.message });
+  }
+}
+
 async function handleGetStats(sendResponse) {
   const data = await chrome.storage.local.get(STORAGE_STATS);
-  sendResponse({ success: true, stats: data[STORAGE_STATS] || {} });
+  const rawStats = data[STORAGE_STATS] || getInitialStats();
+  const scoreResult = computeScoreBreakdown(rawStats);
+  sendResponse({ success: true, stats: rawStats, scoreResult });
 }
 
 async function handleLogEvent(eventData, sendResponse) {
@@ -138,14 +193,17 @@ async function handleLogEvent(eventData, sendResponse) {
   const stats = data[STORAGE_STATS] || getInitialStats();
   if (eventData.type === "RECEIVE_SUCCESS") {
     stats.totalReceived += 1;
-    if (eventData.isDigitized) {
-      stats.digitizedReceived += 1;
-    }
+    if (eventData.isDigitized) stats.digitizedReceived += 1;
+    if (eventData.isOnline) stats.onlineDossiers += 1;
   } else if (eventData.type === "PAYMENT_SUCCESS") {
     stats.onlinePayments += 1;
+  } else if (eventData.type === "COMPLETE_SUCCESS") {
+    stats.totalCompleted += 1;
+    if (eventData.isOnTime) stats.onTimeCompleted += 1;
   }
   await chrome.storage.local.set({ [STORAGE_STATS]: stats });
-  sendResponse({ success: true, stats });
+  const scoreResult = computeScoreBreakdown(stats);
+  sendResponse({ success: true, stats, scoreResult });
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -155,6 +213,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "SAVE_WORKFLOW") {
     handleSaveWorkflow(message.workflow, sendResponse);
+    return true;
+  }
+  if (message.action === "EXPORT_WORKFLOWS") {
+    handleExportWorkflows(sendResponse);
+    return true;
+  }
+  if (message.action === "IMPORT_WORKFLOWS") {
+    handleImportWorkflows(message.jsonString, sendResponse);
     return true;
   }
   if (message.action === "GET_STATS") {

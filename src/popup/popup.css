@@ -10,8 +10,8 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background: #f1f5f9;
   color: #0f172a;
-  width: 390px;
-  min-height: 520px;
+  width: 400px;
+  min-height: 540px;
 }
 
 .popup-container {
@@ -75,7 +75,7 @@ body {
   flex: 1;
   background: none;
   border: none;
-  padding: 9px 4px;
+  padding: 10px 4px;
   font-size: 11.5px;
   font-weight: 600;
   color: #64748b;
@@ -146,7 +146,7 @@ body {
 
 .metric-item {
   background: #ffffff;
-  padding: 10px;
+  padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid #e2e8f0;
 }
@@ -158,8 +158,16 @@ body {
 }
 
 .metric-val {
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 700;
   color: #003366;
+}
+
+.metric-score {
+  font-size: 11px;
+  color: #0284c7;
+  float: right;
+  font-weight: 600;
 }
 
 .section-title {
@@ -196,9 +204,67 @@ body {
   color: #003366;
 }
 
-/* Forms & Buttons */
+/* Score Progress Bars */
+.score-bars-container {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #ffffff;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+}
+
+.score-bar-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.score-bar-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: #334155;
+}
+
+.score-track {
+  height: 7px;
+  background: #e2e8f0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.score-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #0284c7, #0066cc);
+  border-radius: 4px;
+  transition: width 0.4s ease;
+}
+
+/* Config & Recorder Cards */
+.config-card {
+  background: #ffffff;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+}
+
+.config-desc {
+  font-size: 11.5px;
+  color: #64748b;
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+
+.export-import-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
 .form-group {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .form-group label {
@@ -206,12 +272,12 @@ body {
   font-size: 11.5px;
   font-weight: 600;
   color: #334155;
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .form-group input[type="text"] {
   width: 100%;
-  padding: 7px 10px;
+  padding: 6px 10px;
   font-size: 12px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
@@ -219,13 +285,14 @@ body {
 }
 
 .btn {
-  padding: 8px 14px;
+  padding: 7px 12px;
   font-size: 12px;
   font-weight: 600;
   border-radius: 6px;
   cursor: pointer;
   border: none;
   transition: all 0.2s;
+  display: inline-block;
 }
 
 .btn-primary {
@@ -242,7 +309,11 @@ body {
 .btn-secondary {
   background: #e2e8f0;
   color: #334155;
-  width: 100%;
+}
+
+.status-msg {
+  font-size: 11.5px;
+  margin-top: 6px;
 }
 
 /* Guide items */
@@ -250,7 +321,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 420px;
+  max-height: 250px;
   overflow-y: auto;
 }
 
@@ -271,4 +342,22 @@ body {
   font-size: 11px;
   color: #64748b;
   margin-top: 2px;
+}
+
+.workflow-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+.workflow-summary-item {
+  padding: 6px 8px;
+  background: #f8fafc;
+  border-radius: 4px;
+  font-size: 11.5px;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
 }

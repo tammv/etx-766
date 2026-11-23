@@ -2,10 +2,16 @@
 
 let currentWorkflows = {};
 
-async function initializeWorkflows() {
+async function initializeData() {
   chrome.runtime.sendMessage({ action: "GET_WORKFLOWS" }, (response) => {
     if (response && response.workflows) {
       currentWorkflows = response.workflows;
+    }
+  });
+
+  chrome.runtime.sendMessage({ action: "GET_STATS" }, (response) => {
+    if (response && response.scoreResult) {
+      window.UIOverlay.showFloatingHud(response.scoreResult);
     }
   });
 }
@@ -24,7 +30,6 @@ function processTableRow(row) {
 }
 
 function checkCutoffTimeInRow(row, text) {
-  // Looks for time pattern HH:mm:ss in row
   const timeMatch = text.match(/(\d{2}):(\d{2}):(\d{2})/);
   if (timeMatch) {
     const hour = parseInt(timeMatch[1], 10);
@@ -32,7 +37,7 @@ function checkCutoffTimeInRow(row, text) {
       const tag = document.createElement("span");
       tag.className = "etx766-cutoff-tag";
       tag.innerText = "⏰ Nộp sau 15h00 (D0 = Ngày sau)";
-      tag.title = "Theo quy định 766: Hồ sơ nộp sau 15h00 tính hạn từ ngày làm việc tiếp theo";
+      tag.title = "Quy định 766: Hồ sơ nộp sau 15h00 tính hạn từ ngày làm việc tiếp theo";
       const targetCell = row.querySelector("td:nth-child(5)") || row.cells[row.cells.length - 2];
       if (targetCell) targetCell.appendChild(tag);
     }
@@ -67,6 +72,7 @@ function openProcedureGuide(code) {
       "Kiểm tra đầy đủ hồ sơ theo quy chuẩn",
       "Scan số hóa 100% giấy tờ đầu vào",
     ],
+    steps: [],
   };
   window.UIOverlay.showTrainingGuideModal(workflow);
 }
@@ -99,5 +105,5 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
-initializeWorkflows();
+initializeData();
 observePageTables();

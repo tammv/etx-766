@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <title>Trợ lý 766 - Dashboard & Giám sát</title>
+  <title>Trợ lý 766 - Giám sát, Chấm điểm & Đào tạo</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
@@ -13,97 +13,149 @@
         <div class="header-icon">766</div>
         <div>
           <h2 class="header-title">TRỢ LÝ 766 MỘT CỬA</h2>
-          <span class="header-sub">Giám sát & Đào tạo thao tác chuẩn</span>
+          <span class="header-sub">Hệ thống Đào tạo & Giám sát Tiền kiểm</span>
         </div>
       </div>
-      <span class="badge-status">● Đang chạy</span>
+      <span class="badge-status">● Giám sát ON</span>
     </header>
 
-    <!-- Navigation Tabs -->
+    <!-- 3 Main Pillars Navigation -->
     <nav class="nav-tabs">
       <button class="tab-btn active" data-tab="tab-dashboard">📊 Dashboard</button>
-      <button class="tab-btn" data-tab="tab-recorder">🎓 Học thao tác</button>
-      <button class="tab-btn" data-tab="tab-guide">📖 10 Trạng thái</button>
-      <button class="tab-btn" data-tab="tab-settings">⚙️ Cấu hình</button>
+      <button class="tab-btn" data-tab="tab-scoring">🎯 Chấm điểm & Hướng dẫn</button>
+      <button class="tab-btn" data-tab="tab-workflow">⚙️ Thao tác & Cấu hình</button>
     </nav>
 
-    <!-- Tab 1: Dashboard -->
+    <!-- PILLAR 3: DASHBOARD TỔNG QUAN -->
     <section id="tab-dashboard" class="tab-content active">
       <div class="score-card">
-        <div class="score-label">ĐIỂM DỰ KIẾN HÔM NAY</div>
-        <div class="score-val"><span id="lbl-score">78,50</span><span class="score-max">/86 đ</span></div>
-        <div class="score-badge">Đạt chuẩn Xuất sắc 🟢</div>
+        <div class="score-label">ĐIỂM ĐÁNH GIÁ 766 HÔM NAY</div>
+        <div class="score-val"><span id="lbl-score">--</span><span class="score-max">/86 đ</span></div>
+        <div class="score-badge" id="lbl-tier">Đang tải...</div>
       </div>
 
       <div class="metrics-grid">
         <div class="metric-item">
-          <span class="metric-name">Số hóa đầu vào</span>
-          <strong class="metric-val" id="lbl-digitized">100%</strong>
+          <span class="metric-name">Số hóa hồ sơ (22đ)</span>
+          <strong class="metric-val" id="lbl-digitized">--%</strong>
+          <span class="metric-score" id="lbl-score-dig">--/22 đ</span>
         </div>
         <div class="metric-item">
-          <span class="metric-name">Thanh toán online</span>
-          <strong class="metric-val" id="lbl-payment">87,5%</strong>
+          <span class="metric-name">Thanh toán online (10đ)</span>
+          <strong class="metric-val" id="lbl-payment">--%</strong>
+          <span class="metric-score" id="lbl-score-pay">--/10 đ</span>
         </div>
         <div class="metric-item">
-          <span class="metric-name">Hồ sơ trực tuyến</span>
-          <strong class="metric-val" id="lbl-online">88,9%</strong>
+          <span class="metric-name">Nộp trực tuyến (10đ)</span>
+          <strong class="metric-val" id="lbl-online">--%</strong>
+          <span class="metric-score" id="lbl-score-online">--/10 đ</span>
         </div>
         <div class="metric-item">
-          <span class="metric-name">Đúng hạn hôm nay</span>
-          <strong class="metric-val" id="lbl-ontime">100%</strong>
+          <span class="metric-name">Tiến độ đúng hạn (20đ)</span>
+          <strong class="metric-val" id="lbl-ontime">--%</strong>
+          <span class="metric-score" id="lbl-score-prog">--/20 đ</span>
         </div>
       </div>
 
-      <div class="section-title">🚨 CẢNH BÁO ĐÔN ĐỐC TRONG NGÀY</div>
+      <div class="section-title">🚨 HỒ SƠ CẦN ĐÔN ĐỐC TRƯỚC 16H30 HÔM NAY</div>
       <div id="warning-list" class="warning-list">
         <!-- Rendered by JS -->
       </div>
     </section>
 
-    <!-- Tab 2: Workflow Recorder -->
-    <section id="tab-recorder" class="tab-content">
-      <div class="recorder-card">
-        <p class="recorder-desc">
-          Bật chế độ này để ghi nhận thao tác thực tế của chuyên viên mẫu, tự động ánh xạ nút bấm vào 10 mã trạng thái 766.
-        </p>
-        <div class="form-group">
-          <label>Mã thủ tục hành chính:</label>
-          <input type="text" id="rec-proc-code" placeholder="Ví dụ: 1.013928" value="1.013928" />
+    <!-- PILLAR 2: THEO DÕI CHẤM ĐIỂM & HƯỚNG DẪN NGHIỆP VỤ -->
+    <section id="tab-scoring" class="tab-content">
+      <div class="section-title">PHÂN BỔ ĐIỂM THEO 5 NHÓM CHỈ SỐ 766</div>
+      <div class="score-bars-container">
+        <div class="score-bar-group">
+          <div class="score-bar-header">
+            <span>1. Số hóa hồ sơ (Tối đa 22đ)</span>
+            <strong id="bar-dig-val">--/22 đ</strong>
+          </div>
+          <div class="score-track"><div id="bar-dig" class="score-fill" style="width:0%;"></div></div>
         </div>
-        <div class="form-group">
-          <label>Tên thủ tục:</label>
-          <input type="text" id="rec-proc-name" placeholder="Tên TTHC..." value="Thủ tục ghi nhận thay đổi thông tin..." />
-        </div>
-        <div class="recorder-actions">
-          <button id="btn-start-record" class="btn btn-record">🔴 Bắt đầu học thao tác</button>
-          <button id="btn-stop-record" class="btn btn-secondary" style="display:none;">⏹ Dừng & Lưu kịch bản</button>
-        </div>
-        <div id="rec-status-msg" class="status-msg"></div>
-      </div>
-    </section>
 
-    <!-- Tab 3: 10 Status Guide -->
-    <section id="tab-guide" class="tab-content">
-      <div class="section-title">MA TRẬN 10 TRẠNG THÁI HỒ SƠ 766</div>
+        <div class="score-bar-group">
+          <div class="score-bar-header">
+            <span>2. Tiến độ giải quyết (Tối đa 20đ)</span>
+            <strong id="bar-prog-val">--/20 đ</strong>
+          </div>
+          <div class="score-track"><div id="bar-prog" class="score-fill" style="width:0%;"></div></div>
+        </div>
+
+        <div class="score-bar-group">
+          <div class="score-bar-header">
+            <span>3. Dịch vụ công trực tuyến (Tối đa 10đ)</span>
+            <strong id="bar-online-val">--/10 đ</strong>
+          </div>
+          <div class="score-track"><div id="bar-online" class="score-fill" style="width:0%;"></div></div>
+        </div>
+
+        <div class="score-bar-group">
+          <div class="score-bar-header">
+            <span>4. Thanh toán trực tuyến (Tối đa 10đ)</span>
+            <strong id="bar-pay-val">--/10 đ</strong>
+          </div>
+          <div class="score-track"><div id="bar-pay" class="score-fill" style="width:0%;"></div></div>
+        </div>
+
+        <div class="score-bar-group">
+          <div class="score-bar-header">
+            <span>5. Mức độ hài lòng (Tối đa 18đ)</span>
+            <strong id="bar-sat-val">18/18 đ</strong>
+          </div>
+          <div class="score-track"><div id="bar-sat" class="score-fill" style="width:100%;"></div></div>
+        </div>
+      </div>
+
+      <div class="section-title" style="margin-top:14px;">CẨM NANG 10 TRẠNG THÁI & BẪY TRỪ ĐIỂM</div>
       <div id="guide-list" class="guide-list">
         <!-- Rendered by JS -->
       </div>
     </section>
 
-    <!-- Tab 4: Settings -->
-    <section id="tab-settings" class="tab-content">
-      <div class="form-group">
-        <label>Địa chỉ Máy chủ Cấu hình Nội bộ (Config Server):</label>
-        <input type="text" id="cfg-server" value="http://127.0.0.1:8080/api/v1/766-config" />
+    <!-- PILLAR 1: CẤU HÌNH: GHI LẠI THAO TÁC, XUẤT & IMPORT -->
+    <section id="tab-workflow" class="tab-content">
+      <div class="config-card">
+        <h4 style="margin:0 0 6px;color:#003366;font-size:12.5px;">1. Ghi nhận Thao tác Cán bộ mẫu</h4>
+        <p class="config-desc">
+          Bật chế độ ghi nhận, sau đó thao tác trên màn hình Một cửa. Extension tự động bắt click và gán vào 10 mã trạng thái.
+        </p>
+        <div class="form-group">
+          <label>Mã thủ tục hành chính:</label>
+          <input type="text" id="rec-proc-code" value="1.013928" placeholder="VD: 1.013928" />
+        </div>
+        <div class="form-group">
+          <label>Tên thủ tục:</label>
+          <input type="text" id="rec-proc-name" value="Thủ tục ghi nhận thay đổi thông tin..." />
+        </div>
+        <div class="recorder-actions">
+          <button id="btn-start-record" class="btn btn-record">🔴 Bắt đầu Ghi thao tác</button>
+          <button id="btn-stop-record" class="btn btn-secondary" style="display:none;">⏹ Dừng & Lưu kịch bản</button>
+        </div>
+        <div id="rec-status-msg" class="status-msg"></div>
       </div>
-      <div class="form-group">
-        <label class="checkbox-label">
-          <input type="checkbox" id="cfg-strict" checked />
-          <strong>Bật chế độ Chặn Tiền kiểm nghiêm ngặt</strong> (Khóa submit khi thiếu file scan hoặc kết quả ký số).
-        </label>
+
+      <div class="config-card" style="margin-top:12px;">
+        <h4 style="margin:0 0 6px;color:#003366;font-size:12.5px;">2. Xuất & Nhập Kịch bản Thao tác</h4>
+        <p class="config-desc">
+          Xuất dữ liệu thao tác ra file JSON để chia sẻ toàn cơ quan hoặc tải lên máy chủ tập trung.
+        </p>
+        <div class="export-import-row">
+          <button id="btn-export-json" class="btn btn-primary" style="flex:1;">📤 Xuất thao tác (JSON)</button>
+          <label class="btn btn-secondary" style="flex:1;text-align:center;cursor:pointer;">
+            📥 Nhập thao tác
+            <input type="file" id="file-import-json" accept=".json" style="display:none;" />
+          </label>
+        </div>
+        <div id="import-status-msg" class="status-msg"></div>
       </div>
-      <div class="form-group">
-        <button id="btn-save-cfg" class="btn btn-primary" style="width:100%;">Lưu cấu hình</button>
+
+      <div class="config-card" style="margin-top:12px;">
+        <h4 style="margin:0 0 6px;color:#003366;font-size:12.5px;">3. Danh sách Thủ tục đã có kịch bản chuẩn</h4>
+        <div id="workflow-list" class="workflow-summary-list">
+          <!-- Rendered by JS -->
+        </div>
       </div>
     </section>
   </div>
