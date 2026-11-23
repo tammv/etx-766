@@ -71,6 +71,37 @@ function stopRecording() {
   return currentRecordedProcedure;
 }
 
+function renderTopRecordingBanner() {
+  const root = window.UIOverlay.ensureShadowRoot();
+  removeTopRecordingBanner();
+
+  const code = (currentRecordedProcedure &&
+    currentRecordedProcedure.procedureCode) || "766";
+  const banner = document.createElement("div");
+  banner.id = "etx766-top-banner";
+  banner.style = "position:fixed;top:10px;left:50%;transform:translateX(-50%);" +
+    "background:#0f172a;color:#fff;padding:8px 18px;border-radius:24px;" +
+    "box-shadow:0 6px 20px rgba(0,0,0,0.35);z-index:2147483645;display:flex;" +
+    "align-items:center;gap:12px;font-size:12.5px;" +
+    "font-family:-apple-system,BlinkMacSystemFont,sans-serif;pointer-events:auto;";
+  banner.innerHTML = `
+    <span style="color:#ef4444;font-weight:800;">🔴 ĐANG GHI NHẬN:</span>
+    <strong style="color:#38bdf8;">${code}</strong>
+    <span id="etx-banner-count" style="background:#334155;padding:2px 8px;border-radius:10px;font-size:11px;">${currentRecordedSteps.length} bước đã gán</span>
+    <span style="color:#fde047;font-size:11.5px;">(Click nút trên web để gán mã)</span>
+    <button id="etx-banner-finish" style="background:#10b981;color:#fff;border:none;padding:5px 12px;border-radius:14px;cursor:pointer;font-weight:bold;font-size:11.5px;">⏹ Hoàn thành & Tải JSON</button>
+    <button id="etx-banner-cancel" style="background:#475569;color:#fff;border:none;padding:5px 10px;border-radius:14px;cursor:pointer;font-size:11px;">❌ Hủy</button>
+  `;
+
+  banner.querySelector("#etx-banner-finish").onclick = () => {
+    finishAndDownloadWorkflow();
+  };
+  banner.querySelector("#etx-banner-cancel").onclick = () => {
+    stopRecording();
+  };
+  root.appendChild(banner);
+}
+
 function isClickInsideExtension(event) {
   const path = event.composedPath ? event.composedPath() : [];
   return path.some(
@@ -133,6 +164,25 @@ function buildRobustSelector(el, text) {
   return tag;
 }
 
+function isDropdownOpener(el, text) {
+  if (!el) return false;
+  const trigger = el.closest(
+    ".ant-dropdown-trigger, .ant-select-selector, .ant-select, " +
+    ".dropdown-toggle, [aria-haspopup='true'], [aria-haspopup='menu'], " +
+    "[aria-haspopup='listbox'], .ant-menu-submenu-title"
+  );
+  if (trigger) return true;
+
+  const clean = text ? text.trim() : "";
+  if (clean === "..." || clean === "⋮" || clean === "⋯" || clean === "ellipsis") {
+    return true;
+  }
+  if (el.querySelector && el.querySelector(".anticon-ellipsis, .anticon-more")) {
+    return true;
+  }
+  return false;
+}
+
 function handleRecorderClick(event) {
   if (!isRecordingActive || isBypassingRecorder) return;
 
@@ -146,6 +196,10 @@ function handleRecorderClick(event) {
   const targetEl = findInteractiveTarget(rawEl);
   const text = extractTargetText(targetEl);
   if (!text) return;
+
+  if (isDropdownOpener(targetEl, text)) {
+    return;
+  }
 
   event.preventDefault();
   event.stopPropagation();
