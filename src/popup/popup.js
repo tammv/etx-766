@@ -28,6 +28,16 @@ function initTabs() {
   });
 }
 
+function renderScoreDiagnostics(stats, scoreResult) {
+  if (window.ScoreDiagnostics) {
+    const listEl = document.getElementById("diagnostic-deduction-list");
+    const badgeEl = document.getElementById("lbl-points-lost-badge");
+    window.ScoreDiagnostics.renderDiagnostics(
+      listEl, badgeEl, stats, scoreResult
+    );
+  }
+}
+
 function loadDashboardStats() {
   chrome.runtime.sendMessage({ action: "GET_STATS" }, (response) => {
     if (!response || !response.stats) return;
@@ -35,6 +45,7 @@ function loadDashboardStats() {
     renderScoreCard(scoreResult);
     renderMetrics(stats, scoreResult);
     renderScoreBars(scoreResult);
+    renderScoreDiagnostics(stats, scoreResult);
     renderWarnings(stats.warningDossiers || []);
   });
 }

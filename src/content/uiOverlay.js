@@ -328,6 +328,28 @@ function renderBreakdownHtml(b) {
   `;
 }
 
+function renderDiagnosticSummaryHtml(total) {
+  const lost = Math.max(0, 86.0 - parseFloat(total));
+  if (lost <= 0.05) {
+    return `
+      <div style="margin-top:10px;padding:8px 12px;background:#f0fdf4;` +
+        `border:1px solid #86efac;border-radius:6px;font-size:12px;` +
+        `color:#166534;font-weight:600;">
+        ✅ Đạt chuẩn 86/86đ: Toàn bộ thao tác đều tuân thủ Bộ chỉ số 766!
+      </div>`;
+  }
+  return `
+    <div style="margin-top:10px;padding:10px 12px;background:#fff7ed;` +
+      `border:1px solid #fdba74;border-radius:6px;font-size:12px;` +
+      `color:#9a3412;line-height:1.5;">
+      <strong style="display:block;margin-bottom:4px;">` +
+        `🔍 Chẩn đoán mất -${lost.toFixed(2)}đ điểm 766:</strong>
+      <div>• Bổ sung tệp scan đầu vào ở bước Tiếp nhận (Mã 2).</div>
+      <div>• Tránh yêu cầu bổ sung từ lần 2 (Mã 5); ưu tiên trước 16h30.</div>
+      <div>• Đính kèm kết quả ký số điện tử trước khi hoàn tất (Mã 10).</div>
+    </div>`;
+}
+
 function buildScoreDetailModalHtml(total, b) {
   return `
     <div style="background:#003366;color:#fff;padding:16px;` +
@@ -341,6 +363,7 @@ function buildScoreDetailModalHtml(total, b) {
         `🟢 Đang tự động giám sát tiền kiểm</span>
     </div>
     ${renderBreakdownHtml(b)}
+    ${renderDiagnosticSummaryHtml(total)}
     <div style="margin-top:14px;padding:10px;background:#f1f5f9;` +
       `border-radius:8px;text-align:center;">
       <button id="etx-btn-start-record-page" ` +
