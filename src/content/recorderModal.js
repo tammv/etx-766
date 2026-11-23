@@ -129,6 +129,9 @@ function removeClickToMapModal() {
     activeMappingBackdrop.remove();
     activeMappingBackdrop = null;
   }
+  if (window.UIOverlay && window.UIOverlay.setHostPointerEvents) {
+    window.UIOverlay.setHostPointerEvents(false);
+  }
 }
 
 function collectPreflightValues(backdrop, statusCode) {
@@ -143,11 +146,10 @@ function collectPreflightValues(backdrop, statusCode) {
   };
 }
 
-function attachMapModalHandlers(backdrop, state, onSave, onSkip) {
+function setupSelectAndToggle(backdrop, state) {
   const sel = backdrop.querySelector("#etx-map-select-status");
   const box = backdrop.querySelector("#etx-checks-container");
   const tog = backdrop.querySelector("#etx-btn-toggle-all-checks");
-
   sel.onchange = () => {
     state.status = parseInt(sel.value, 10);
     box.innerHTML = renderPreflightCheckboxes(state.status, state.showAll);
@@ -157,13 +159,29 @@ function attachMapModalHandlers(backdrop, state, onSave, onSkip) {
     tog.innerText = state.showAll ? "Thu gọn" : "Xem tất cả";
     box.innerHTML = renderPreflightCheckboxes(state.status, state.showAll);
   };
-  const close = () => {
+}
+
+function bindModalCloseButtons(backdrop, close) {
+  backdrop.querySelector("#etx-close-map-btn").onclick = close;
+  backdrop.querySelector("#etx-btn-skip-modal").onclick = close;
+}
+
+function attachMapModalHandlers(backdrop, state, onSave, onSkip) {
+  setupSelectAndToggle(backdrop, state);
+  const close = (e) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
     removeClickToMapModal();
     if (onSkip) onSkip();
   };
-  backdrop.querySelector("#etx-close-map-btn").onclick = close;
-  backdrop.querySelector("#etx-btn-skip-modal").onclick = close;
-  backdrop.querySelector("#etx-btn-save-step-modal").onclick = () => {
+  bindModalCloseButtons(backdrop, close);
+  backdrop.querySelector("#etx-btn-save-step-modal").onclick = (e) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
     const vals = collectPreflightValues(backdrop, state.status);
     removeClickToMapModal();
     if (onSave) onSave(vals);
@@ -173,6 +191,9 @@ function attachMapModalHandlers(backdrop, state, onSave, onSkip) {
 function showClickToMapModal(actionData, onSave, onSkip) {
   removeClickToMapModal();
   const root = window.UIOverlay.ensureShadowRoot();
+  if (window.UIOverlay && window.UIOverlay.setHostPointerEvents) {
+    window.UIOverlay.setHostPointerEvents(true);
+  }
   const state = {
     status: actionData.guessedStatus || 2,
     showAll: false,

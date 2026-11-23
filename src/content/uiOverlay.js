@@ -77,13 +77,8 @@ const INLINE_STYLES = `
 function setHostPointerEvents(enabled) {
   if (shadowContainer) {
     shadowContainer.style.pointerEvents = enabled ? "auto" : "none";
-    if (enabled) {
-      shadowContainer.style.width = "100vw";
-      shadowContainer.style.height = "100vh";
-    } else {
-      shadowContainer.style.width = "0";
-      shadowContainer.style.height = "0";
-    }
+    shadowContainer.style.width = "100vw";
+    shadowContainer.style.height = "100vh";
   }
 }
 
@@ -91,7 +86,7 @@ function ensureShadowRoot() {
   if (shadowRoot) return shadowRoot;
   shadowContainer = document.createElement("div");
   shadowContainer.id = "etx766-shadow-host";
-  shadowContainer.style = "position:fixed;top:0;left:0;width:0;height:0;" +
+  shadowContainer.style = "position:fixed;top:0;left:0;width:100vw;height:100vh;" +
     "z-index:2147483647;pointer-events:none;";
   document.body.appendChild(shadowContainer);
   shadowRoot = shadowContainer.attachShadow({ mode: "open" });
