@@ -1,12 +1,50 @@
-// UI Overlay Manager utilizing Shadow DOM for non-intrusive rendering
+// UI Overlay Manager utilizing Shadow DOM with inlined styles
 
 let shadowContainer = null;
 let shadowRoot = null;
 
-function ensureShadowRoot() {
-  if (shadowRoot) {
-    return shadowRoot;
+const INLINE_STYLES = `
+  .etx766-overlay-backdrop {
+    position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+    background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(2px);
+    z-index: 2147483647; display: flex; align-items: center; justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
+  .etx766-modal-card {
+    background: #ffffff; border-radius: 12px; width: 500px; max-width: 90vw;
+    box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3); overflow: hidden;
+    border: 1px solid #e2e8f0; animation: etx766FadeIn 0.2s ease-out;
+  }
+  @keyframes etx766FadeIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+  .etx766-modal-header {
+    padding: 14px 18px; background: #003366; color: #ffffff;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .etx766-modal-body {
+    padding: 18px; font-size: 13px; color: #1e293b; line-height: 1.5;
+    max-height: 70vh; overflow-y: auto;
+  }
+  .etx766-modal-footer {
+    padding: 12px 18px; background: #f8fafc; border-top: 1px solid #e2e8f0;
+    display: flex; justify-content: flex-end; gap: 8px;
+  }
+  .etx766-btn-primary { background: #0066cc; color: #fff; border: none; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+  .etx766-btn-danger { background: #dc2626; color: #fff; border: none; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+  .etx766-btn-secondary { background: #e2e8f0; color: #334155; border: none; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-weight: 500; }
+  .etx766-alert-box { padding: 12px; border-radius: 8px; margin-bottom: 10px; font-size: 12.5px; }
+  .etx766-alert-danger { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+  .etx766-alert-success { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
+  .etx766-recorder-dock {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: #0f172a; color: #fff; padding: 10px 18px; border-radius: 30px;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.4); z-index: 2147483646;
+    display: flex; align-items: center; gap: 12px; font-size: 12.5px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+`;
+
+function ensureShadowRoot() {
+  if (shadowRoot) return shadowRoot;
   shadowContainer = document.createElement("div");
   shadowContainer.id = "etx766-shadow-host";
   document.body.appendChild(shadowContainer);
@@ -16,10 +54,9 @@ function ensureShadowRoot() {
 }
 
 function injectShadowStyles(root) {
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = chrome.runtime.getURL("src/content/content.css");
-  root.appendChild(link);
+  const styleEl = document.createElement("style");
+  styleEl.textContent = INLINE_STYLES;
+  root.appendChild(styleEl);
 }
 
 function createModalElement(title, contentHtml, buttons) {
@@ -31,25 +68,21 @@ function createModalElement(title, contentHtml, buttons) {
   card.className = "etx766-modal-card";
   card.innerHTML = `
     <div class="etx766-modal-header">
-      <h3 style="margin:0;font-size:16px;">${title}</h3>
-      <span class="etx766-close-btn" style="cursor:pointer;font-size:20px;">&times;</span>
+      <h3 style="margin:0;font-size:15px;">${title}</h3>
+      <span class="etx766-close-btn" style="cursor:pointer;font-size:20px;line-height:1;">&times;</span>
     </div>
     <div class="etx766-modal-body">${contentHtml}</div>
     <div class="etx766-modal-footer"></div>
   `;
 
-  card.querySelector(".etx766-close-btn").onclick = () => {
-    backdrop.remove();
-  };
+  card.querySelector(".etx766-close-btn").onclick = () => backdrop.remove();
 
   const footer = card.querySelector(".etx766-modal-footer");
   buttons.forEach((btn) => {
     const buttonEl = document.createElement("button");
     buttonEl.className = btn.className || "etx766-btn-secondary";
     buttonEl.innerText = btn.text;
-    buttonEl.onclick = () => {
-      btn.onClick(() => backdrop.remove());
-    };
+    buttonEl.onclick = () => btn.onClick(() => backdrop.remove());
     footer.appendChild(buttonEl);
   });
 
@@ -62,13 +95,13 @@ function showPreflightBlockModal(title, message, details) {
   const contentHtml = `
     <div class="etx766-alert-box etx766-alert-danger">
       <div>
-        <strong style="font-size:14px;">🛑 CẢNH BÁO BẪY TRỪ ĐIỂM 766</strong>
+        <strong style="font-size:13.5px;">🛑 CẢNH BÁO TIỀN KIỂM 766</strong>
         <p style="margin:4px 0 0;">${message}</p>
       </div>
     </div>
-    <div style="background:#f8fafc;padding:12px;border-radius:6px;font-size:12.5px;">
-      <strong>Chi tiết tiền kiểm bắt buộc:</strong>
-      <ul style="margin:6px 0 0;padding-left:18px;">
+    <div style="background:#f8fafc;padding:10px;border-radius:6px;font-size:12px;">
+      <strong>Yêu cầu cần khắc phục:</strong>
+      <ul style="margin:4px 0 0;padding-left:16px;">
         ${details.map((d) => `<li>${d}</li>`).join("")}
       </ul>
     </div>
@@ -87,35 +120,31 @@ function showTrainingGuideModal(procedure) {
   const reqDocs = procedure.requiredDocuments || [];
   const steps = procedure.steps || [];
   const contentHtml = `
-    <div style="margin-bottom:12px;">
+    <div style="margin-bottom:10px;">
       <h4 style="margin:0 0 4px;color:#003366;">${procedure.procedureName}</h4>
-      <p style="margin:0;color:#64748b;font-size:12px;">Lĩnh vực: ${procedure.department || "Chưa cấu hình"}</p>
+      <p style="margin:0;color:#64748b;font-size:11.5px;">Lĩnh vực: ${procedure.department || "Chưa cấu hình"}</p>
     </div>
     <div class="etx766-alert-box etx766-alert-success">
       <div>
-        <strong>📌 Chuẩn thời gian xử lý: ${procedure.targetDays || 0} ngày làm việc</strong>
-        <p style="margin:4px 0 0;">Số bước thao tác chuẩn: ${steps.length} bước.</p>
+        <strong>📌 Chuẩn thời gian: ${procedure.targetDays || 0} ngày làm việc</strong>
+        <p style="margin:2px 0 0;">Quy trình gồm ${steps.length} bước đã học.</p>
       </div>
     </div>
-    <div style="margin-top:10px;">
-      <strong>Checklist giấy tờ bắt buộc:</strong>
-      <ul style="margin:6px 0;padding-left:18px;font-size:12.5px;">
+    <div style="margin-top:8px;">
+      <strong>Thành phần giấy tờ bắt buộc:</strong>
+      <ul style="margin:4px 0;padding-left:16px;font-size:12px;">
         ${reqDocs.map((doc) => `<li>${doc}</li>`).join("")}
       </ul>
     </div>
     ${procedure.guideUrl ? `
-    <div style="margin-top:14px;">
+    <div style="margin-top:10px;">
       <a href="${procedure.guideUrl}" target="_blank" style="color:#0066cc;font-weight:600;text-decoration:none;">
         👉 Mở Link tài liệu / video hướng dẫn
       </a>
     </div>` : ""}
   `;
   createModalElement(title, contentHtml, [
-    {
-      text: "Đóng",
-      className: "etx766-btn-secondary",
-      onClick: (close) => close(),
-    },
+    { text: "Đóng", className: "etx766-btn-secondary", onClick: (close) => close() },
   ]);
 }
 
@@ -126,7 +155,7 @@ function showFloatingHud(scoreResult) {
     hud = document.createElement("div");
     hud.id = "etx766-floating-hud";
     hud.style = "position:fixed;bottom:20px;right:20px;background:#003366;color:#fff;padding:8px 14px;border-radius:24px;font-size:12px;font-weight:700;display:flex;align-items:center;gap:8px;box-shadow:0 4px 14px rgba(0,0,0,0.25);z-index:999999;cursor:pointer;";
-    hud.title = "Click để xem chi tiết điểm 766 hôm nay";
+    hud.title = "Xem chi tiết điểm 766 hôm nay";
     root.appendChild(hud);
   }
   const score = scoreResult && scoreResult.total > 0 ? scoreResult.total.toFixed(2) : "--";

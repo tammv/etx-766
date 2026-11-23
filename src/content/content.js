@@ -1,4 +1,4 @@
-// Main Content Script for One-stop-shop Web Portals
+// Main Content Script with refined table inspection and HUD integration
 
 let currentWorkflows = {};
 
@@ -16,8 +16,25 @@ async function initializeData() {
   });
 }
 
+function isDossierDataRow(row) {
+  if (row.closest("thead")) return false;
+  const cells = row.querySelectorAll("td");
+  if (cells.length < 3) return false;
+
+  const text = row.innerText.toLowerCase();
+  if (text.includes("no data") || text.includes("không có dữ liệu")) {
+    return false;
+  }
+  // Check if any cell has a colspan spanning whole table
+  if (cells.length === 1 && cells[0].colSpan > 1) {
+    return false;
+  }
+  return true;
+}
+
 function processTableRow(row) {
   if (row.dataset.etxProcessed) return;
+  if (!isDossierDataRow(row)) return;
   row.dataset.etxProcessed = "true";
 
   const rowText = row.innerText;
@@ -88,7 +105,7 @@ function interceptMenuActions(row) {
 
 function observePageTables() {
   const observer = new MutationObserver(() => {
-    const rows = document.querySelectorAll("table tbody tr");
+    const rows = document.querySelectorAll("table tbody tr, .ant-table-row, .el-table__row");
     rows.forEach((row) => processTableRow(row));
   });
 
