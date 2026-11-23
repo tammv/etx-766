@@ -6,14 +6,24 @@ let shadowRoot = null;
 const INLINE_STYLES = `
   .etx766-overlay-backdrop {
     position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
-    background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(2px);
+    background: rgba(15, 23, 42, 0.65); backdrop-filter: blur(2px);
     z-index: 2147483647; display: flex; align-items: center; justify-content: center;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    pointer-events: auto !important;
   }
   .etx766-modal-card {
-    background: #ffffff; border-radius: 12px; width: 500px; max-width: 90vw;
-    box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.3); overflow: hidden;
-    border: 1px solid #e2e8f0; animation: etx766FadeIn 0.2s ease-out;
+    background: #ffffff; border-radius: 12px; width: 500px; max-width: 92vw;
+    box-shadow: 0 20px 30px rgba(0, 0, 0, 0.4); overflow: hidden;
+    border: 1px solid #cbd5e1; animation: etx766FadeIn 0.2s ease-out;
+    pointer-events: auto !important; position: relative; z-index: 2147483647;
+  }
+  .etx766-modal-card * {
+    pointer-events: auto !important; box-sizing: border-box;
+  }
+  .etx766-modal-card select,
+  .etx766-modal-card input[type="checkbox"],
+  .etx766-modal-card button {
+    cursor: pointer !important;
   }
   @keyframes etx766FadeIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
   .etx766-modal-header {
@@ -40,15 +50,29 @@ const INLINE_STYLES = `
     box-shadow: 0 10px 25px rgba(0,0,0,0.4); z-index: 2147483646;
     display: flex; align-items: center; gap: 12px; font-size: 12.5px;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    pointer-events: auto !important;
   }
   .etx766-toast {
     position: fixed; top: 20px; right: 20px; z-index: 2147483647;
     background: #0f172a; color: #38bdf8; border: 1px solid #0284c7;
     padding: 9px 16px; border-radius: 20px; font-size: 12.5px; font-weight: 600;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.3); pointer-events: auto;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.3); pointer-events: auto !important;
     animation: etx766FadeIn 0.25s ease-out;
   }
 `;
+
+function setHostPointerEvents(enabled) {
+  if (shadowContainer) {
+    shadowContainer.style.pointerEvents = enabled ? "auto" : "none";
+    if (enabled) {
+      shadowContainer.style.width = "100vw";
+      shadowContainer.style.height = "100vh";
+    } else {
+      shadowContainer.style.width = "0";
+      shadowContainer.style.height = "0";
+    }
+  }
+}
 
 function ensureShadowRoot() {
   if (shadowRoot) return shadowRoot;
@@ -70,6 +94,7 @@ function injectShadowStyles(root) {
 
 function createModalElement(title, contentHtml, buttons) {
   const root = ensureShadowRoot();
+  setHostPointerEvents(true);
   const backdrop = document.createElement("div");
   backdrop.className = "etx766-overlay-backdrop";
 
@@ -84,14 +109,19 @@ function createModalElement(title, contentHtml, buttons) {
     <div class="etx766-modal-footer"></div>
   `;
 
-  card.querySelector(".etx766-close-btn").onclick = () => backdrop.remove();
+  const closeModal = () => {
+    backdrop.remove();
+    setHostPointerEvents(false);
+  };
+
+  card.querySelector(".etx766-close-btn").onclick = closeModal;
 
   const footer = card.querySelector(".etx766-modal-footer");
   buttons.forEach((btn) => {
     const buttonEl = document.createElement("button");
     buttonEl.className = btn.className || "etx766-btn-secondary";
     buttonEl.innerText = btn.text;
-    buttonEl.onclick = () => btn.onClick(() => backdrop.remove());
+    buttonEl.onclick = () => btn.onClick(closeModal);
     footer.appendChild(buttonEl);
   });
 
@@ -259,5 +289,6 @@ if (typeof window !== "undefined") {
     showTrainingGuideModal,
     showFloatingHud,
     showNotificationToast,
+    setHostPointerEvents,
   };
 }

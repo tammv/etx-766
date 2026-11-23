@@ -96,6 +96,11 @@ function buildRobustSelector(el, text) {
 
 function handleRecorderClick(event) {
   if (!isRecordingActive) return;
+
+  const root = window.UIOverlay.ensureShadowRoot();
+  if (root.querySelector("#etx766-map-modal")) {
+    return;
+  }
   if (isClickInsideExtension(event)) return;
 
   const rawEl = event.target;
@@ -130,36 +135,88 @@ function guessStatusFromText(text) {
   return 2;
 }
 
-function renderTopRecordingBanner() {
-  const root = window.UIOverlay.ensureShadowRoot();
-  removeTopRecordingBanner();
+function renderPreflightCheckboxes(statusCode, showAll) {
+  const checks = [
+    {
+      id: "etx-chk-scan",
+      label: "Bắt buộc có tệp scan giấy tờ đầu vào (Số hóa - 22đ)",
+      codes: [2],
+      defaultChecked: statusCode === 2,
+    },
+    {
+      id: "etx-chk-auth",
+      label: "Bắt buộc xác thực danh tính số / CCCD qua CSDL dân cư",
+      codes: [2],
+      defaultChecked: statusCode === 2,
+    },
+    {
+      id: "etx-chk-receipt",
+      label: "Bắt buộc in & ký số Phiếu tiếp nhận và hẹn trả",
+      codes: [2],
+      defaultChecked: false,
+    },
+    {
+      id: "etx-chk-supp",
+      label: "Chốt chặn bổ sung lần 2 (Chỉ bổ sung DUY NHẤT 1 lần)",
+      codes: [5],
+      defaultChecked: statusCode === 5,
+    },
+    {
+      id: "etx-chk-notice",
+      label: "Bắt buộc đính kèm văn bản thông báo hướng dẫn bổ sung",
+      codes: [5],
+      defaultChecked: statusCode === 5,
+    },
+    {
+      id: "etx-chk-pay",
+      label: "Bắt buộc chọn thanh toán trực tuyến Cổng DVCQG (10đ)",
+      codes: [6],
+      defaultChecked: statusCode === 6,
+    },
+    {
+      id: "etx-chk-sign",
+      label: "Bắt buộc có file PDF kết quả ký số Lãnh đạo (22đ)",
+      codes: [10],
+      defaultChecked: statusCode === 10,
+    },
+    {
+      id: "etx-chk-archive",
+      label: "Bắt buộc lưu vào Kho dữ liệu điện tử (Tái sử dụng số hóa)",
+      codes: [10],
+      defaultChecked: statusCode === 10,
+    },
+    {
+      id: "etx-chk-cutoff",
+      label: "Kiểm soát mốc 15h00 (Nộp sau 15h tính ngày hôm sau)",
+      codes: [1, 2],
+      defaultChecked: false,
+    },
+  ];
 
-  const banner = document.createElement("div");
-  banner.id = "etx766-top-banner";
-  banner.style = "position:fixed;top:10px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;padding:8px 18px;border-radius:24px;box-shadow:0 6px 20px rgba(0,0,0,0.35);z-index:2147483645;display:flex;align-items:center;gap:12px;font-size:12.5px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;";
-  banner.innerHTML = `
-    <span style="color:#ef4444;font-weight:800;">🔴 ĐANG GHI NHẬN:</span>
-    <strong style="color:#38bdf8;">${currentRecordedProcedure.procedureCode}</strong>
-    <span id="etx-banner-count" style="background:#334155;padding:2px 8px;border-radius:10px;font-size:11px;">${currentRecordedSteps.length} bước đã gán</span>
-    <span style="color:#fde047;font-size:11.5px;">(Click nút trên web để gán mã)</span>
-    <button id="etx-banner-finish" style="background:#10b981;color:#fff;border:none;padding:5px 12px;border-radius:14px;cursor:pointer;font-weight:bold;font-size:11.5px;">⏹ Hoàn thành & Tải JSON</button>
-    <button id="etx-banner-cancel" style="background:#475569;color:#fff;border:none;padding:5px 10px;border-radius:14px;cursor:pointer;font-size:11px;">❌ Hủy</button>
-  `;
+  const visible = showAll ? checks : checks.filter((c) => c.codes.includes(statusCode));
+  const list = visible.length > 0 ? visible : checks;
 
-  banner.querySelector("#etx-banner-finish").onclick = () => finishAndDownloadWorkflow();
-  banner.querySelector("#etx-banner-cancel").onclick = () => stopRecording();
-  root.appendChild(banner);
+  return list.map((c) => `
+    <label style="display:flex;align-items:flex-start;gap:6px;cursor:pointer;line-height:1.35;">
+      <input type="checkbox" id="${c.id}" ${c.defaultChecked ? "checked" : ""} style="margin-top:2px;cursor:pointer;" />
+      <span>${c.label}</span>
+    </label>
+  `).join("");
 }
 
 function showClickToMapModal(actionData) {
   removeClickToMapModal();
   const root = window.UIOverlay.ensureShadowRoot();
+  window.UIOverlay.setHostPointerEvents(true);
+
+  let showAllChecks = false;
+  let currentStatus = actionData.suggestedStatus || 2;
 
   const backdrop = document.createElement("div");
   backdrop.id = "etx766-map-modal";
   backdrop.className = "etx766-overlay-backdrop";
   backdrop.innerHTML = `
-    <div class="etx766-modal-card" style="width:480px;">
+    <div class="etx766-modal-card" style="width:500px;">
       <div class="etx766-modal-header" style="background:#003366;">
         <h3 style="margin:0;font-size:14.5px;">📌 GÁN MÃ TRẠNG THÁI 766 CHO THAO TÁC</h3>
         <span id="etx-close-map-btn" style="cursor:pointer;font-size:20px;line-height:1;">&times;</span>
@@ -171,24 +228,25 @@ function showClickToMapModal(actionData) {
         </div>
         <div style="margin-bottom:12px;">
           <label style="font-weight:600;display:block;margin-bottom:4px;">Ánh xạ vào Mã trạng thái (1 - 10):</label>
-          <select id="etx-map-select-status" style="width:100%;padding:8px;border-radius:6px;border:1px solid #cbd5e1;font-size:13px;">
-            <option value="2" ${actionData.suggestedStatus === 2 ? "selected" : ""}>Mã 2 - Được tiếp nhận (Bắt đầu tính giờ 766)</option>
-            <option value="3" ${actionData.suggestedStatus === 3 ? "selected" : ""}>Mã 3 - Không được tiếp nhận (Từ chối ban đầu)</option>
-            <option value="4" ${actionData.suggestedStatus === 4 ? "selected" : ""}>Mã 4 - Đang xử lý (Chuyên môn thẩm định)</option>
-            <option value="5" ${actionData.suggestedStatus === 5 ? "selected" : ""}>Mã 5 - Yêu cầu bổ sung (Duy nhất 1 lần)</option>
-            <option value="6" ${actionData.suggestedStatus === 6 ? "selected" : ""}>Mã 6 - Yêu cầu nghĩa vụ tài chính</option>
-            <option value="7" ${actionData.suggestedStatus === 7 ? "selected" : ""}>Mã 7 - Yêu cầu rút hồ sơ</option>
-            <option value="8" ${actionData.suggestedStatus === 8 ? "selected" : ""}>Mã 8 - Từ chối xử lý</option>
-            <option value="9" ${actionData.suggestedStatus === 9 ? "selected" : ""}>Mã 9 - Đã xử lý xong (Chốt giờ tiến độ)</option>
-            <option value="10" ${actionData.suggestedStatus === 10 ? "selected" : ""}>Mã 10 - Đã trả kết quả (Kết thúc quy trình)</option>
+          <select id="etx-map-select-status" style="width:100%;padding:8px;border-radius:6px;border:1px solid #cbd5e1;font-size:13px;cursor:pointer;">
+            <option value="2" ${currentStatus === 2 ? "selected" : ""}>Mã 2 - Được tiếp nhận (Bắt đầu tính giờ 766)</option>
+            <option value="3" ${currentStatus === 3 ? "selected" : ""}>Mã 3 - Không được tiếp nhận (Từ chối ban đầu)</option>
+            <option value="4" ${currentStatus === 4 ? "selected" : ""}>Mã 4 - Đang xử lý (Chuyên môn thẩm định)</option>
+            <option value="5" ${currentStatus === 5 ? "selected" : ""}>Mã 5 - Yêu cầu bổ sung (Duy nhất 1 lần)</option>
+            <option value="6" ${currentStatus === 6 ? "selected" : ""}>Mã 6 - Yêu cầu nghĩa vụ tài chính</option>
+            <option value="7" ${currentStatus === 7 ? "selected" : ""}>Mã 7 - Yêu cầu rút hồ sơ</option>
+            <option value="8" ${currentStatus === 8 ? "selected" : ""}>Mã 8 - Từ chối xử lý</option>
+            <option value="9" ${currentStatus === 9 ? "selected" : ""}>Mã 9 - Đã xử lý xong (Chốt giờ tiến độ)</option>
+            <option value="10" ${currentStatus === 10 ? "selected" : ""}>Mã 10 - Đã trả kết quả (Kết thúc quy trình)</option>
           </select>
         </div>
         <div style="background:#fffbeb;border:1px solid #fde68a;padding:10px;border-radius:6px;">
-          <strong style="font-size:12px;color:#92400e;">Điều kiện tiền kiểm bắt buộc:</strong>
-          <div style="margin-top:6px;font-size:12px;display:flex;flex-direction:column;gap:4px;">
-            <label><input type="checkbox" id="etx-chk-scan" ${actionData.suggestedStatus === 2 ? "checked" : ""} /> Bắt buộc có tệp scan giấy tờ đầu vào (Mã 2)</label>
-            <label><input type="checkbox" id="etx-chk-sign" ${actionData.suggestedStatus === 10 ? "checked" : ""} /> Bắt buộc có file PDF kết quả ký số Lãnh đạo (Mã 10)</label>
-            <label><input type="checkbox" id="etx-chk-supp" ${actionData.suggestedStatus === 5 ? "checked" : ""} /> Chặn cảnh báo nếu bổ sung từ lần 2 (Mã 5)</label>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong style="font-size:12px;color:#92400e;">Điều kiện tiền kiểm 766 áp dụng:</strong>
+            <span id="etx-btn-toggle-all-checks" style="font-size:11px;color:#0284c7;cursor:pointer;font-weight:600;">+ Xem tất cả</span>
+          </div>
+          <div id="etx-checks-container" style="font-size:12px;display:flex;flex-direction:column;gap:5px;">
+            ${renderPreflightCheckboxes(currentStatus, false)}
           </div>
         </div>
       </div>
@@ -198,6 +256,21 @@ function showClickToMapModal(actionData) {
       </div>
     </div>
   `;
+
+  const selectStatus = backdrop.querySelector("#etx-map-select-status");
+  const checksContainer = backdrop.querySelector("#etx-checks-container");
+  const toggleBtn = backdrop.querySelector("#etx-btn-toggle-all-checks");
+
+  selectStatus.onchange = () => {
+    currentStatus = parseInt(selectStatus.value, 10);
+    checksContainer.innerHTML = renderPreflightCheckboxes(currentStatus, showAllChecks);
+  };
+
+  toggleBtn.onclick = () => {
+    showAllChecks = !showAllChecks;
+    toggleBtn.innerText = showAllChecks ? "- Thu gọn" : "+ Xem tất cả";
+    checksContainer.innerHTML = renderPreflightCheckboxes(currentStatus, showAllChecks);
+  };
 
   backdrop.querySelector("#etx-close-map-btn").onclick = () => removeClickToMapModal();
   backdrop.querySelector("#etx-btn-skip-modal").onclick = () => removeClickToMapModal();
@@ -212,9 +285,11 @@ function commitStepFromModal(actionData, modalBackdrop) {
   const root = window.UIOverlay.ensureShadowRoot();
   const select = modalBackdrop.querySelector("#etx-map-select-status");
   const statusCode = select ? parseInt(select.value, 10) : 2;
-  const chkScan = modalBackdrop.querySelector("#etx-chk-scan");
-  const chkSign = modalBackdrop.querySelector("#etx-chk-sign");
-  const chkSupp = modalBackdrop.querySelector("#etx-chk-supp");
+
+  const isChecked = (id) => {
+    const el = modalBackdrop.querySelector(id);
+    return el ? el.checked : false;
+  };
 
   const step = {
     order: currentRecordedSteps.length + 1,
@@ -224,9 +299,16 @@ function commitStepFromModal(actionData, modalBackdrop) {
     targetTag: actionData.targetTag || "button",
     selector: actionData.selector,
     isTableRow: !!actionData.isTableRow,
-    requiresScan: chkScan ? chkScan.checked : false,
-    requiresSignedResult: chkSign ? chkSign.checked : false,
-    blockSecondSupplement: chkSupp ? chkSupp.checked : false,
+    // Comprehensive 766 conditions
+    requiresScan: isChecked("#etx-chk-scan"),
+    requiresCitizenAuth: isChecked("#etx-chk-auth"),
+    requiresSignedReceipt: isChecked("#etx-chk-receipt"),
+    blockSecondSupplement: isChecked("#etx-chk-supp"),
+    requiresSupplementNotice: isChecked("#etx-chk-notice"),
+    requiresOnlinePayment: isChecked("#etx-chk-pay"),
+    requiresSignedResult: isChecked("#etx-chk-sign"),
+    requiresArchiveStorage: isChecked("#etx-chk-archive"),
+    checkCutoffTime: isChecked("#etx-chk-cutoff"),
   };
   currentRecordedSteps.push(step);
   currentRecordedProcedure.steps = currentRecordedSteps;
@@ -244,7 +326,7 @@ function commitStepFromModal(actionData, modalBackdrop) {
   if (bannerCount) {
     bannerCount.innerText = `${currentRecordedSteps.length} bước đã gán`;
   }
-  modalBackdrop.remove();
+  removeClickToMapModal();
 }
 
 function finishAndDownloadWorkflow() {
@@ -282,6 +364,9 @@ function removeClickToMapModal() {
   const root = window.UIOverlay.ensureShadowRoot();
   const modal = root.querySelector("#etx766-map-modal");
   if (modal) modal.remove();
+  if (window.UIOverlay && window.UIOverlay.setHostPointerEvents) {
+    window.UIOverlay.setHostPointerEvents(false);
+  }
 }
 
 function initStorageSync() {
