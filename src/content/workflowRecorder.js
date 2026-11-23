@@ -1,8 +1,34 @@
 // Workflow Recorder with prominent Click-to-Map Modal and guaranteed download
 
 let isRecordingActive = false;
+let isBypassingRecorder = false;
 let currentRecordedProcedure = null;
 let currentRecordedSteps = [];
+
+function executeBypassedClick(el) {
+  if (!el) return;
+  isBypassingRecorder = true;
+  setTimeout(() => {
+    try {
+      if (typeof el.click === "function") {
+        el.click();
+      } else {
+        const evt = new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+        });
+        el.dispatchEvent(evt);
+      }
+    } catch (err) {
+      console.warn("Could not replay click:", err);
+    } finally {
+      setTimeout(() => {
+        isBypassingRecorder = false;
+      }, 150);
+    }
+  }, 30);
+}
 
 async function checkAndResumeSession() {
   chrome.runtime.sendMessage({ action: "GET_RECORDING_SESSION" }, (res) => {
@@ -62,9 +88,22 @@ function findInteractiveTarget(el) {
 }
 
 function extractTargetText(el) {
-  const directText = el.innerText || el.textContent || "";
-  const clean = directText.replace(/\s+/g, " ").trim();
-  if (clean) return clean.slice(0, 50);
+  let direct = "";
+  for (const node of el.childNodes) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      direct += node.textContent;
+    }
+  }
+  direct = direct.replace(/\s+/g, " ").trim();
+  if (direct && direct.length >= 2) return direct.slice(0, 50);
+
+  const full = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+  if (full) {
+    const firstLine = full.split(/[\r\n]+/)[0].trim();
+    if (firstLine && firstLine.length <= 50) return firstLine;
+    return full.slice(0, 45);
+  }
+
   const val = el.value || el.getAttribute("title") ||
     el.getAttribute("aria-label");
   return (val || el.tagName.toLowerCase()).trim().slice(0, 50);
@@ -95,7 +134,7 @@ function buildRobustSelector(el, text) {
 }
 
 function handleRecorderClick(event) {
-  if (!isRecordingActive) return;
+  if (!isRecordingActive || isBypassingRecorder) return;
 
   const root = window.UIOverlay.ensureShadowRoot();
   if (root.querySelector("#etx766-map-modal")) {
@@ -119,6 +158,7 @@ function handleRecorderClick(event) {
     name: text,
     targetText: text,
     targetTag: tag,
+    targetElement: targetEl,
     selector: robustSel,
     isTableRow: isRow,
     suggestedStatus: guessStatusFromText(text),
@@ -272,10 +312,22 @@ function showClickToMapModal(actionData) {
     checksContainer.innerHTML = renderPreflightCheckboxes(currentStatus, showAllChecks);
   };
 
-  backdrop.querySelector("#etx-close-map-btn").onclick = () => removeClickToMapModal();
-  backdrop.querySelector("#etx-btn-skip-modal").onclick = () => removeClickToMapModal();
+  backdrop.querySelector("#etx-close-map-btn").onclick = () => {
+    removeClickToMapModal();
+  };
+
+  backdrop.querySelector("#etx-btn-skip-modal").onclick = () => {
+    removeClickToMapModal();
+    if (actionData.targetElement) {
+      executeBypassedClick(actionData.targetElement);
+    }
+  };
+
   backdrop.querySelector("#etx-btn-save-step-modal").onclick = () => {
     commitStepFromModal(actionData, backdrop);
+    if (actionData.targetElement) {
+      executeBypassedClick(actionData.targetElement);
+    }
   };
 
   root.appendChild(backdrop);
