@@ -88,15 +88,27 @@ function attachGuideButton(row, procedureCode) {
   actionCell.appendChild(btnContainer);
 }
 
-function handleActionSuccess(actionText) {
+function handleActionSuccess(actionText, dossierId) {
   const lower = actionText.toLowerCase();
   let eventType = null;
   if (lower.includes("tiếp nhận")) {
-    eventType = { type: "RECEIVE_SUCCESS", isDigitized: true, isOnline: true };
+    eventType = {
+      type: "RECEIVE_SUCCESS",
+      isDigitized: true,
+      isOnline: true,
+      dossierId: dossierId || null,
+    };
   } else if (lower.includes("thanh toán")) {
-    eventType = { type: "PAYMENT_SUCCESS" };
+    eventType = {
+      type: "PAYMENT_SUCCESS",
+      dossierId: dossierId || null,
+    };
   } else if (lower.includes("trả kết quả") || lower.includes("kết thúc")) {
-    eventType = { type: "COMPLETE_SUCCESS", isOnTime: true };
+    eventType = {
+      type: "COMPLETE_SUCCESS",
+      isOnTime: true,
+      dossierId: dossierId || null,
+    };
   }
   if (eventType) {
     chrome.runtime.sendMessage(
@@ -191,9 +203,13 @@ function setupGlobalActionInterception() {
       event, text, code
     );
     if (allowed) {
-      handleActionSuccess(text);
+      const dossierId = window.DossierExtractor
+        ? window.DossierExtractor.extractDossierCode(target, currentWorkflows)
+        : "";
+      handleActionSuccess(text, dossierId);
+      const hsLabel = dossierId ? ` [Mã HS: ${dossierId}]` : "";
       window.UIOverlay.showNotificationToast(
-        `🛡️ Trợ lý 766: Nhận diện "${text.slice(0, 25)}" ➔ Mã ${code}`
+        `🛡️ Trợ lý 766: Nhận diện "${text.slice(0, 18)}"${hsLabel} ➔ Mã ${code}`
       );
     }
   }, true);

@@ -47,6 +47,7 @@ function loadDashboardStats() {
     renderScoreBars(scoreResult);
     renderScoreDiagnostics(stats, scoreResult);
     renderWarnings(stats.warningDossiers || []);
+    renderRecentDossiers(stats.recentDossiers || []);
   });
 }
 
@@ -113,6 +114,35 @@ function renderWarnings(warnings) {
       <div class="warning-dossier">${w.dossierId} (${w.procedureCode})</div>
       <div>${w.message}</div>
     `;
+    container.appendChild(item);
+  });
+}
+
+function renderRecentDossiers(dossiers) {
+  const container = document.getElementById("recent-dossier-list");
+  if (!container) return;
+  container.innerHTML = "";
+  if (!dossiers || dossiers.length === 0) {
+    container.innerHTML = `
+      <div style="font-size:11.5px;color:#64748b;padding:4px 0;">
+        Chưa có mã hồ sơ. Bôi đen mã HS khi ghi thao tác hoặc click trên trang!
+      </div>`;
+    return;
+  }
+  dossiers.forEach((d) => {
+    const item = document.createElement("div");
+    item.className = "warning-item";
+    const isPay = d.type === "PAYMENT_SUCCESS";
+    item.innerHTML = `
+      <div style="display:flex;justify-content:space-between;">
+        <strong style="color:${isPay ? "#0284c7" : "#003366"};font-size:11.5px;">
+          📁 ${d.id}
+        </strong>
+        <span style="font-size:10px;color:#64748b;">${d.time || ""}</span>
+      </div>
+      <div style="font-size:11px;color:${isPay ? "#15803d" : "#475569"};">
+        ${isPay ? "✔ Đã thanh toán online (+10đ)" : "✔ Ghi nhận thao tác"}
+      </div>`;
     container.appendChild(item);
   });
 }

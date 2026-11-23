@@ -44,7 +44,9 @@
       "js": [
         "src/utils/constants.js",
         "src/utils/dateHelper.js",
+        "src/services/dossierExtractor.js",
         "src/content/uiOverlay.js",
+        "src/content/recorderModal.js",
         "src/content/workflowRecorder.js",
         "src/content/preflightValidator.js",
         "src/content/content.js"

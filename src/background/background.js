@@ -16,6 +16,7 @@ function getInitialStats() {
     totalCompleted: 0,
     satisfactionScore: 0.0,
     warningDossiers: [],
+    recentDossiers: [],
   };
 }
 
@@ -351,6 +352,17 @@ async function handleLogEvent(eventData, sendResponse) {
   } else if (eventData.type === "COMPLETE_SUCCESS") {
     stats.totalCompleted += 1;
     if (eventData.isOnTime) stats.onTimeCompleted += 1;
+  }
+  if (!stats.recentDossiers) stats.recentDossiers = [];
+  if (eventData.dossierId) {
+    stats.recentDossiers.unshift({
+      id: eventData.dossierId,
+      type: eventData.type,
+      time: new Date().toLocaleTimeString("vi-VN"),
+    });
+    if (stats.recentDossiers.length > 10) {
+      stats.recentDossiers = stats.recentDossiers.slice(0, 10);
+    }
   }
   await chrome.storage.local.set({ [STORAGE_STATS]: stats });
   const scoreResult = computeScoreBreakdown(stats);
