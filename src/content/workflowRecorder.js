@@ -45,9 +45,18 @@ function stopRecording() {
   return currentRecordedProcedure;
 }
 
+function isClickInsideExtension(event) {
+  const path = event.composedPath ? event.composedPath() : [];
+  return path.some(
+    (n) => n.id === "etx766-shadow-host" || n.id === "etx766-top-banner"
+  );
+}
+
 function findInteractiveTarget(el) {
   const interactive = el.closest(
-    "button, a, [role='button'], [role='tab'], input, select, .ant-btn, .btn"
+    "button, a, [role='button'], [role='tab'], [role='menuitem'], " +
+    "[role='option'], input, select, .ant-btn, .ant-tabs-tab, " +
+    ".ant-dropdown-menu-item, .ant-select-item, .btn"
   );
   return interactive || el;
 }
@@ -87,12 +96,15 @@ function buildRobustSelector(el, text) {
 
 function handleRecorderClick(event) {
   if (!isRecordingActive) return;
-  const rawEl = event.target;
-  if (rawEl.closest("#etx766-shadow-host")) return;
+  if (isClickInsideExtension(event)) return;
 
+  const rawEl = event.target;
   const targetEl = findInteractiveTarget(rawEl);
   const text = extractTargetText(targetEl);
   if (!text) return;
+
+  event.preventDefault();
+  event.stopPropagation();
 
   const tag = targetEl.tagName.toLowerCase();
   const isRow = !!targetEl.closest("tr, .ant-table-row, .el-table__row");
@@ -272,12 +284,29 @@ function removeClickToMapModal() {
   if (modal) modal.remove();
 }
 
+function initStorageSync() {
+  if (chrome && chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.ETX_766_RECORDING_SESSION) {
+        const s = changes.ETX_766_RECORDING_SESSION.newValue;
+        if (s && s.isActive && !isRecordingActive) {
+          resumeRecording(s);
+        } else if ((!s || !s.isActive) && isRecordingActive) {
+          stopRecording();
+        }
+      }
+    });
+  }
+}
+
 if (typeof window !== "undefined") {
   window.WorkflowRecorder = {
     startRecording,
     stopRecording,
     checkAndResumeSession,
     finishAndDownloadWorkflow,
+    isRecording: () => isRecordingActive,
   };
   checkAndResumeSession();
+  initStorageSync();
 }

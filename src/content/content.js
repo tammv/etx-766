@@ -14,6 +14,16 @@ async function initializeData() {
       window.UIOverlay.showFloatingHud(response.scoreResult);
     }
   });
+
+  if (chrome && chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.ETX_766_WORKFLOWS) {
+        currentWorkflows = changes.ETX_766_WORKFLOWS.newValue || {};
+      }
+    });
+  }
+
+  setupGlobalActionInterception();
 }
 
 function isDossierDataRow(row) {
@@ -133,16 +143,64 @@ function openProcedureGuide(code) {
   window.UIOverlay.showTrainingGuideModal(workflow);
 }
 
-function interceptMenuActions(row) {
-  row.addEventListener("click", (e) => {
-    const target = e.target;
-    const text = (target.innerText || target.textContent || "").trim();
-    if (!text) return;
-    const passed = window.PreflightValidator.interceptActionClick(e, text);
-    if (passed) {
+function matchActionToStatusCode(text) {
+  const lower = text.toLowerCase();
+  for (const wf of Object.values(currentWorkflows)) {
+    if (wf.steps) {
+      for (const step of wf.steps) {
+        if (step.targetText && lower.includes(step.targetText.toLowerCase())) {
+          return step.statusCode;
+        }
+        if (step.actionName && lower.includes(step.actionName.toLowerCase())) {
+          return step.statusCode;
+        }
+      }
+    }
+  }
+  const dict = window.ACTION_MAP_TO_STATUS || {};
+  for (const [key, code] of Object.entries(dict)) {
+    if (lower.includes(key.toLowerCase())) return code;
+  }
+  return null;
+}
+
+function setupGlobalActionInterception() {
+  document.addEventListener("click", (event) => {
+    if (window.WorkflowRecorder && window.WorkflowRecorder.isRecording()) {
+      return;
+    }
+    const path = event.composedPath ? event.composedPath() : [];
+    if (path.some((n) => n.id === "etx766-shadow-host")) return;
+
+    const raw = event.target;
+    const target = raw.closest(
+      "button, a, [role='button'], [role='menuitem'], [role='tab'], " +
+      ".ant-btn, .ant-dropdown-menu-item, .ant-tabs-tab, " +
+      "input[type='button'], input[type='submit'], .btn"
+    ) || raw;
+
+    const text = (target.innerText || target.textContent ||
+      target.getAttribute("title") || target.getAttribute("aria-label") || "")
+      .trim();
+    if (!text || text.length < 2) return;
+
+    const code = matchActionToStatusCode(text);
+    if (!code) return;
+
+    const allowed = window.PreflightValidator.interceptActionClick(
+      event, text, code
+    );
+    if (allowed) {
       handleActionSuccess(text);
+      window.UIOverlay.showNotificationToast(
+        `🛡️ Trợ lý 766: Nhận diện "${text.slice(0, 25)}" ➔ Mã ${code}`
+      );
     }
   }, true);
+}
+
+function interceptMenuActions(row) {
+  // Maintained for backward compatibility; handled by global listener
 }
 
 function observePageTables() {

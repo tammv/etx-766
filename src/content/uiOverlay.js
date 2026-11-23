@@ -41,12 +41,21 @@ const INLINE_STYLES = `
     display: flex; align-items: center; gap: 12px; font-size: 12.5px;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
+  .etx766-toast {
+    position: fixed; top: 20px; right: 20px; z-index: 2147483647;
+    background: #0f172a; color: #38bdf8; border: 1px solid #0284c7;
+    padding: 9px 16px; border-radius: 20px; font-size: 12.5px; font-weight: 600;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.3); pointer-events: auto;
+    animation: etx766FadeIn 0.25s ease-out;
+  }
 `;
 
 function ensureShadowRoot() {
   if (shadowRoot) return shadowRoot;
   shadowContainer = document.createElement("div");
   shadowContainer.id = "etx766-shadow-host";
+  shadowContainer.style = "position:fixed;top:0;left:0;width:0;height:0;" +
+    "z-index:2147483647;pointer-events:none;";
   document.body.appendChild(shadowContainer);
   shadowRoot = shadowContainer.attachShadow({ mode: "open" });
   injectShadowStyles(shadowRoot);
@@ -148,6 +157,21 @@ function showTrainingGuideModal(procedure) {
   ]);
 }
 
+function showNotificationToast(message) {
+  const root = ensureShadowRoot();
+  const existing = root.querySelector(".etx766-toast");
+  if (existing) existing.remove();
+
+  const toast = document.createElement("div");
+  toast.className = "etx766-toast";
+  toast.innerText = message;
+  root.appendChild(toast);
+
+  setTimeout(() => {
+    if (toast.parentNode) toast.remove();
+  }, 3200);
+}
+
 function showScoreDetailModal(scoreResult) {
   const b = (scoreResult && scoreResult.breakdown) || {
     digitization: 0,
@@ -183,14 +207,27 @@ function showScoreDetailModal(scoreResult) {
         <span>5. Mức độ hài lòng:</span><strong>${b.satisfaction}/18 đ</strong>
       </div>
     </div>
-    <div style="margin-top:12px;font-size:11.5px;color:#64748b;line-height:1.4;">
-      💡 <em>Hệ thống chạy ngầm tự động tiền kiểm mọi thao tác tiếp nhận, yêu cầu bổ sung và trả kết quả để phòng tránh trừ điểm C12 Cổng DVCQG.</em>
+    <div style="margin-top:10px;padding:8px;background:#f1f5f9;border-radius:6px;text-align:center;">
+      <button id="etx-btn-start-record-page" style="background:#dc2626;color:#fff;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;font-weight:700;font-size:11.5px;">
+        🔴 Bắt đầu Ghi & Gán mã Thao tác trên trang này
+      </button>
     </div>
   `;
 
-  createModalElement("Bảng điểm Giám sát Tiền kiểm 766", contentHtml, [
+  const modal = createModalElement("Bảng điểm Giám sát Tiền kiểm 766", contentHtml, [
     { text: "Đóng", className: "etx766-btn-secondary", onClick: (close) => close() },
   ]);
+
+  const recBtn = modal.querySelector("#etx-btn-start-record-page");
+  if (recBtn) {
+    recBtn.onclick = () => {
+      modal.remove();
+      const code = prompt("Nhập mã TTHC cần ghi nhận:", "TTHC_01");
+      if (code) {
+        window.WorkflowRecorder.startRecording(code.trim(), `Thủ tục ${code.trim()}`);
+      }
+    };
+  }
 }
 
 function showFloatingHud(scoreResult) {
@@ -202,7 +239,8 @@ function showFloatingHud(scoreResult) {
     hud.style = "position:fixed;bottom:20px;right:20px;background:#003366;" +
       "color:#fff;padding:8px 14px;border-radius:24px;font-size:12px;" +
       "font-weight:700;display:flex;align-items:center;gap:8px;" +
-      "box-shadow:0 4px 14px rgba(0,0,0,0.25);z-index:999999;cursor:pointer;";
+      "box-shadow:0 4px 14px rgba(0,0,0,0.25);z-index:999999;cursor:pointer;" +
+      "pointer-events:auto;";
     hud.title = "Bấm để xem chi tiết điểm 766 hôm nay";
     root.appendChild(hud);
   }
@@ -220,5 +258,6 @@ if (typeof window !== "undefined") {
     showPreflightBlockModal,
     showTrainingGuideModal,
     showFloatingHud,
+    showNotificationToast,
   };
 }

@@ -67,22 +67,39 @@ function validateCompletionStep(actionEl) {
   return true;
 }
 
-function interceptActionClick(event, actionName) {
-  const normalized = actionName.toLowerCase();
-  if (normalized.includes("tiếp nhận")) {
-    if (!validateReceptionStep(event.target)) {
+function isNavTabClick(target, text) {
+  if (target && target.closest("[role='tab'], .ant-tabs-tab, .ant-menu-item")) {
+    return true;
+  }
+  const lower = text.toLowerCase().trim();
+  return lower.startsWith("chờ ") || lower.includes("danh sách");
+}
+
+function interceptActionClick(event, actionName, statusCode) {
+  const norm = actionName.toLowerCase().trim();
+  const target = event.target;
+
+  if (isNavTabClick(target, norm)) {
+    return true;
+  }
+
+  const isReception = statusCode === 2 || norm === "tiếp nhận" ||
+    norm === "tiếp nhận hồ sơ";
+  if (isReception) {
+    if (!validateReceptionStep(target)) {
       event.preventDefault();
       event.stopPropagation();
       return false;
     }
-  } else if (normalized.includes("bổ sung")) {
-    if (!validateSupplementStep(event.target)) {
+  } else if (statusCode === 5 || norm.includes("bổ sung")) {
+    if (!validateSupplementStep(target)) {
       event.preventDefault();
       event.stopPropagation();
       return false;
     }
-  } else if (normalized.includes("trả kết quả") || normalized.includes("kết thúc")) {
-    if (!validateCompletionStep(event.target)) {
+  } else if (statusCode === 10 || norm.includes("trả kết quả") ||
+             norm.includes("kết thúc")) {
+    if (!validateCompletionStep(target)) {
       event.preventDefault();
       event.stopPropagation();
       return false;
