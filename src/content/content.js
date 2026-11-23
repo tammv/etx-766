@@ -1,0 +1,103 @@
+// Main Content Script for One-stop-shop Web Portals
+
+let currentWorkflows = {};
+
+async function initializeWorkflows() {
+  chrome.runtime.sendMessage({ action: "GET_WORKFLOWS" }, (response) => {
+    if (response && response.workflows) {
+      currentWorkflows = response.workflows;
+    }
+  });
+}
+
+function processTableRow(row) {
+  if (row.dataset.etxProcessed) return;
+  row.dataset.etxProcessed = "true";
+
+  const rowText = row.innerText;
+  const match = rowText.match(/1\.\d{5,6}/);
+  const procedureCode = match ? match[0] : null;
+
+  checkCutoffTimeInRow(row, rowText);
+  attachGuideButton(row, procedureCode);
+  interceptMenuActions(row);
+}
+
+function checkCutoffTimeInRow(row, text) {
+  // Looks for time pattern HH:mm:ss in row
+  const timeMatch = text.match(/(\d{2}):(\d{2}):(\d{2})/);
+  if (timeMatch) {
+    const hour = parseInt(timeMatch[1], 10);
+    if (hour >= 15) {
+      const tag = document.createElement("span");
+      tag.className = "etx766-cutoff-tag";
+      tag.innerText = "⏰ Nộp sau 15h00 (D0 = Ngày sau)";
+      tag.title = "Theo quy định 766: Hồ sơ nộp sau 15h00 tính hạn từ ngày làm việc tiếp theo";
+      const targetCell = row.querySelector("td:nth-child(5)") || row.cells[row.cells.length - 2];
+      if (targetCell) targetCell.appendChild(tag);
+    }
+  }
+}
+
+function attachGuideButton(row, procedureCode) {
+  const actionCell = row.cells[row.cells.length - 1];
+  if (!actionCell) return;
+
+  const btnContainer = document.createElement("span");
+  btnContainer.className = "etx766-badge-container";
+  btnContainer.innerHTML = `<button type="button" class="etx766-btn-guide">💡 Trợ lý 766</button>`;
+
+  btnContainer.querySelector("button").onclick = (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    openProcedureGuide(procedureCode);
+  };
+
+  actionCell.appendChild(btnContainer);
+}
+
+function openProcedureGuide(code) {
+  const workflow = currentWorkflows[code] || {
+    procedureCode: code || "Chưa xác định",
+    procedureName: "Thủ tục hành chính Một cửa",
+    department: "Bộ phận Tiếp nhận và Trả kết quả",
+    targetDays: 5,
+    guideUrl: "https://dichvucong.gov.vn",
+    requiredDocuments: [
+      "Kiểm tra đầy đủ hồ sơ theo quy chuẩn",
+      "Scan số hóa 100% giấy tờ đầu vào",
+    ],
+  };
+  window.UIOverlay.showTrainingGuideModal(workflow);
+}
+
+function interceptMenuActions(row) {
+  row.addEventListener("click", (e) => {
+    const target = e.target;
+    const text = (target.innerText || target.textContent || "").trim();
+    if (!text) return;
+    window.PreflightValidator.interceptActionClick(e, text);
+  }, true);
+}
+
+function observePageTables() {
+  const observer = new MutationObserver(() => {
+    const rows = document.querySelectorAll("table tbody tr");
+    rows.forEach((row) => processTableRow(row));
+  });
+
+  observer.observe(document.body, { childList: true, subtree: true });
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.action === "START_RECORDING") {
+    window.WorkflowRecorder.startRecording(msg.code, msg.name);
+    sendResponse({ success: true });
+  } else if (msg.action === "STOP_RECORDING") {
+    const res = window.WorkflowRecorder.stopRecording();
+    sendResponse({ success: true, result: res });
+  }
+});
+
+initializeWorkflows();
+observePageTables();

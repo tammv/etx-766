@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <title>Trợ lý 766 - Dashboard & Giám sát</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="popup-container">
+    <!-- Header -->
+    <header class="popup-header">
+      <div class="header-brand">
+        <div class="header-icon">766</div>
+        <div>
+          <h2 class="header-title">TRỢ LÝ 766 MỘT CỬA</h2>
+          <span class="header-sub">Giám sát & Đào tạo thao tác chuẩn</span>
+        </div>
+      </div>
+      <span class="badge-status">● Đang chạy</span>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="nav-tabs">
+      <button class="tab-btn active" data-tab="tab-dashboard">📊 Dashboard</button>
+      <button class="tab-btn" data-tab="tab-recorder">🎓 Học thao tác</button>
+      <button class="tab-btn" data-tab="tab-guide">📖 10 Trạng thái</button>
+      <button class="tab-btn" data-tab="tab-settings">⚙️ Cấu hình</button>
+    </nav>
+
+    <!-- Tab 1: Dashboard -->
+    <section id="tab-dashboard" class="tab-content active">
+      <div class="score-card">
+        <div class="score-label">ĐIỂM DỰ KIẾN HÔM NAY</div>
+        <div class="score-val"><span id="lbl-score">78,50</span><span class="score-max">/86 đ</span></div>
+        <div class="score-badge">Đạt chuẩn Xuất sắc 🟢</div>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric-item">
+          <span class="metric-name">Số hóa đầu vào</span>
+          <strong class="metric-val" id="lbl-digitized">100%</strong>
+        </div>
+        <div class="metric-item">
+          <span class="metric-name">Thanh toán online</span>
+          <strong class="metric-val" id="lbl-payment">87,5%</strong>
+        </div>
+        <div class="metric-item">
+          <span class="metric-name">Hồ sơ trực tuyến</span>
+          <strong class="metric-val" id="lbl-online">88,9%</strong>
+        </div>
+        <div class="metric-item">
+          <span class="metric-name">Đúng hạn hôm nay</span>
+          <strong class="metric-val" id="lbl-ontime">100%</strong>
+        </div>
+      </div>
+
+      <div class="section-title">🚨 CẢNH BÁO ĐÔN ĐỐC TRONG NGÀY</div>
+      <div id="warning-list" class="warning-list">
+        <!-- Rendered by JS -->
+      </div>
+    </section>
+
+    <!-- Tab 2: Workflow Recorder -->
+    <section id="tab-recorder" class="tab-content">
+      <div class="recorder-card">
+        <p class="recorder-desc">
+          Bật chế độ này để ghi nhận thao tác thực tế của chuyên viên mẫu, tự động ánh xạ nút bấm vào 10 mã trạng thái 766.
+        </p>
+        <div class="form-group">
+          <label>Mã thủ tục hành chính:</label>
+          <input type="text" id="rec-proc-code" placeholder="Ví dụ: 1.013928" value="1.013928" />
+        </div>
+        <div class="form-group">
+          <label>Tên thủ tục:</label>
+          <input type="text" id="rec-proc-name" placeholder="Tên TTHC..." value="Thủ tục ghi nhận thay đổi thông tin..." />
+        </div>
+        <div class="recorder-actions">
+          <button id="btn-start-record" class="btn btn-record">🔴 Bắt đầu học thao tác</button>
+          <button id="btn-stop-record" class="btn btn-secondary" style="display:none;">⏹ Dừng & Lưu kịch bản</button>
+        </div>
+        <div id="rec-status-msg" class="status-msg"></div>
+      </div>
+    </section>
+
+    <!-- Tab 3: 10 Status Guide -->
+    <section id="tab-guide" class="tab-content">
+      <div class="section-title">MA TRẬN 10 TRẠNG THÁI HỒ SƠ 766</div>
+      <div id="guide-list" class="guide-list">
+        <!-- Rendered by JS -->
+      </div>
+    </section>
+
+    <!-- Tab 4: Settings -->
+    <section id="tab-settings" class="tab-content">
+      <div class="form-group">
+        <label>Địa chỉ Máy chủ Cấu hình Nội bộ (Config Server):</label>
+        <input type="text" id="cfg-server" value="http://127.0.0.1:8080/api/v1/766-config" />
+      </div>
+      <div class="form-group">
+        <label class="checkbox-label">
+          <input type="checkbox" id="cfg-strict" checked />
+          <strong>Bật chế độ Chặn Tiền kiểm nghiêm ngặt</strong> (Khóa submit khi thiếu file scan hoặc kết quả ký số).
+        </label>
+      </div>
+      <div class="form-group">
+        <button id="btn-save-cfg" class="btn btn-primary" style="width:100%;">Lưu cấu hình</button>
+      </div>
+    </section>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
