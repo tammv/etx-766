@@ -73,6 +73,7 @@ function activateServiceMonitoring() {
       window.UIOverlay.showFloatingHud(response.scoreResult);
     }
   });
+  cleanupRowGuideButtons();
   observePageTables();
   scanAllTableRows();
 }
@@ -118,7 +119,6 @@ function processTableRow(row) {
   const procedureCode = match ? match[0] : null;
 
   checkCutoffTimeInRow(row, rowText, dossierId);
-  attachGuideButton(row, procedureCode);
 }
 
 function bindRowHoverAndClick(row) {
@@ -134,6 +134,7 @@ function bindRowHoverAndClick(row) {
 }
 
 function checkCutoffTimeInRow(row, text, dossierId) {
+  if (row.querySelector(".etx766-cutoff-tag")) return;
   const timeMatch = text.match(/(\d{2}):(\d{2}):(\d{2})/);
   if (!timeMatch) return;
   const hour = parseInt(timeMatch[1], 10);
@@ -159,21 +160,11 @@ function checkCutoffTimeInRow(row, text, dossierId) {
   }
 }
 
-function attachGuideButton(row, procedureCode) {
-  const actionCell = row.cells[row.cells.length - 1];
-  if (!actionCell) return;
-
-  const btnContainer = document.createElement("span");
-  btnContainer.className = "etx766-badge-container";
-  btnContainer.innerHTML =
-    `<button type="button" class="etx766-btn-guide">💡 Trợ lý 766</button>`;
-
-  btnContainer.querySelector("button").onclick = (e) => {
-    e.stopPropagation();
-    e.preventDefault();
-    openProcedureGuide(procedureCode);
-  };
-  actionCell.appendChild(btnContainer);
+function cleanupRowGuideButtons() {
+  const elements = document.querySelectorAll(
+    "tbody .etx766-badge-container, tbody .etx766-btn-guide"
+  );
+  elements.forEach((el) => el.remove());
 }
 
 function handleActionSuccess(actionText, dossierId) {
@@ -252,6 +243,7 @@ function openProcedureGuide(code) {
     window.UIOverlay.showTrainingGuideModal(workflow);
   }
 }
+window.openProcedureGuide = openProcedureGuide;
 
 function matchActionToStatusCode(text) {
   const lower = text.toLowerCase();
@@ -321,6 +313,7 @@ function setupGlobalActionInterception() {
 }
 
 function scanAllTableRows() {
+  cleanupRowGuideButtons();
   const rows = document.querySelectorAll(
     "table tbody tr, .ant-table-row, .el-table__row"
   );

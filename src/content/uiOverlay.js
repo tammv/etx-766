@@ -402,6 +402,41 @@ function showScoreDetailModal(scoreResult) {
   attachRecordButtonHandler(modal);
 }
 
+function buildFloatingHudHtml(score) {
+  return `
+    <span id="etx-hud-score-click" style="cursor:pointer;" ` +
+      `title="Xem chi tiết điểm 766 hôm nay">` +
+      `🛡️ Trợ lý 766: <strong style="color:#38bdf8;">${score}/86 đ</strong> ` +
+      `<span style="font-size:10.5px;background:#15803d;padding:2px 7px;` +
+      `border-radius:10px;margin-left:4px;">ON</span>` +
+    `</span>
+    <button id="etx-hud-guide-btn" type="button" style="` +
+      `background:linear-gradient(135deg, #0284c7, #0369a1);color:#fff;` +
+      `border:none;padding:3px 10px;border-radius:12px;font-size:11.5px;` +
+      `font-weight:700;cursor:pointer;display:flex;align-items:center;` +
+      `gap:4px;box-shadow:0 2px 4px rgba(0,0,0,0.25);" ` +
+      `title="Xem cẩm nang hướng dẫn các bước 766">` +
+      `💡 Trợ lý 766` +
+    `</button>
+  `;
+}
+
+function bindFloatingHudEvents(hud, scoreResult) {
+  const scoreEl = hud.querySelector("#etx-hud-score-click");
+  if (scoreEl) {
+    scoreEl.onclick = () => showScoreDetailModal(scoreResult);
+  }
+  const guideBtn = hud.querySelector("#etx-hud-guide-btn");
+  if (guideBtn) {
+    guideBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (typeof window.openProcedureGuide === "function") {
+        window.openProcedureGuide();
+      }
+    };
+  }
+}
+
 function showFloatingHud(scoreResult) {
   const root = ensureShadowRoot();
   let hud = root.querySelector("#etx766-floating-hud");
@@ -409,20 +444,17 @@ function showFloatingHud(scoreResult) {
     hud = document.createElement("div");
     hud.id = "etx766-floating-hud";
     hud.style = "position:fixed;bottom:24px;right:24px;background:#003366;" +
-      "color:#fff;padding:9px 16px;border-radius:26px;font-size:13px;" +
-      "font-weight:700;display:flex;align-items:center;gap:8px;" +
-      "box-shadow:0 6px 18px rgba(0,0,0,0.3);z-index:999999;cursor:pointer;" +
+      "color:#fff;padding:8px 14px;border-radius:26px;font-size:13px;" +
+      "font-weight:700;display:flex;align-items:center;gap:10px;" +
+      "box-shadow:0 6px 18px rgba(0,0,0,0.3);z-index:999999;" +
       "pointer-events:auto;";
-    hud.title = "Bấm để xem chi tiết điểm 766 hôm nay";
     root.appendChild(hud);
   }
   const score = scoreResult && scoreResult.total > 0
     ? scoreResult.total.toFixed(2)
     : "86.00";
-  hud.innerHTML = `<span>🛡️ Trợ lý 766: <strong style="color:#38bdf8;">` +
-    `${score}/86 đ</strong> <span style="font-size:10.5px;background:#15803d;` +
-    `padding:2px 7px;border-radius:10px;margin-left:4px;">ON</span></span>`;
-  hud.onclick = () => showScoreDetailModal(scoreResult);
+  hud.innerHTML = buildFloatingHudHtml(score);
+  bindFloatingHudEvents(hud, scoreResult);
 }
 
 if (typeof window !== "undefined") {
