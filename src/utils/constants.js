@@ -111,9 +111,23 @@ const MESSAGE_TYPES = {
   GET_RECORDING_SESSION: "GET_RECORDING_SESSION",
 };
 
+const STATUS_GUIDE_DATA = [
+  { code: 1, name: "Mới đăng ký", rule: "Nộp sau 15h00 tính D0 hôm sau." },
+  { code: 2, name: "Được tiếp nhận", rule: "100% hồ sơ phải số hóa đầu vào." },
+  { code: 3, name: "Không tiếp nhận", rule: "Nêu lý do văn bản khóa luồng." },
+  { code: 4, name: "Đang xử lý", rule: "Cảnh báo đỏ trước hạn 24-48h." },
+  { code: 5, name: "Yêu cầu bổ sung", rule: "Chỉ yêu cầu duy nhất 01 lần!" },
+  { code: 6, name: "Yêu cầu NVTC", rule: "Chọn thanh toán online DVCQG." },
+  { code: 7, name: "Yêu cầu rút", rule: "Cần đơn xin rút chính thức." },
+  { code: 8, name: "Từ chối xử lý", rule: "Cần văn bản ký số Lãnh đạo." },
+  { code: 9, name: "Đã xử lý xong", rule: "Chuyển Mã 9 ngay khi duyệt xong." },
+  { code: 10, name: "Đã trả kết quả", rule: "Bắt buộc có file PDF ký số." },
+];
+
 if (typeof window !== "undefined") {
   window.DOSSIER_STATUS = DOSSIER_STATUS;
   window.ACTION_MAP_TO_STATUS = ACTION_MAP_TO_STATUS;
   window.STORAGE_KEYS = STORAGE_KEYS;
   window.MESSAGE_TYPES = MESSAGE_TYPES;
+  window.STATUS_GUIDE_DATA = STATUS_GUIDE_DATA;
 }

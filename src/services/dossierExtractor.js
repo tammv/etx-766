@@ -1,7 +1,23 @@
 // Dossier Extractor Service - Extracts Dossier IDs via selection and context
 
-const DOSSIER_REGEX =
-  /([A-Za-z0-9]{2,}\.[A-Za-z0-9.-]{5,35}|[0-9A-Za-z]{3,}-[0-9]{6}-[0-9]{3,})/i;
+const DOSSIER_REGEX = new RegExp(
+  "([A-Za-z0-9]+(\\.[A-Za-z0-9]+)?-[0-9]{6}-[0-9]{3,}|" +
+  "[A-Za-z0-9]{2,}\\.[A-Za-z0-9.-]{5,35})",
+  "i"
+);
+
+let learnedDossierColIndex = -1;
+let lastActiveDossier = null;
+
+function initLearnedIndex() {
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get("ETX_766_DOSSIER_COL_INDEX", (res) => {
+      if (res && typeof res.ETX_766_DOSSIER_COL_INDEX === "number") {
+        learnedDossierColIndex = res.ETX_766_DOSSIER_COL_INDEX;
+      }
+    });
+  }
+}
 
 function cleanDossierText(raw) {
   if (!raw) return "";
@@ -19,8 +35,8 @@ function findHeaderDossierColIndex(table) {
   const headers = table.querySelectorAll("thead th, tr:first-child th");
   for (let i = 0; i < headers.length; i++) {
     const txt = (headers[i].innerText || "").toLowerCase();
-    if (txt.includes("mã hồ sơ") || txt.includes("mã hs") ||
-        txt.includes("số hồ sơ")) {
+    if (txt.includes("mã hồ sơ") || txt.includes("mã số hồ sơ") ||
+        txt.includes("mã hs") || txt.includes("số hồ sơ")) {
       return i;
     }
   }
@@ -28,7 +44,14 @@ function findHeaderDossierColIndex(table) {
 }
 
 function extractFromRowByConfig(row, workflows) {
-  if (!row || !workflows) return "";
+  if (!row) return "";
+  if (learnedDossierColIndex >= 0 && row.cells[learnedDossierColIndex]) {
+    const fromLearned = cleanDossierText(
+      row.cells[learnedDossierColIndex].innerText
+    );
+    if (fromLearned) return fromLearned;
+  }
+  if (!workflows) return "";
   for (const wf of Object.values(workflows)) {
     if (typeof wf.dossierColIndex === "number" && wf.dossierColIndex >= 0) {
       const cell = row.cells[wf.dossierColIndex];
@@ -75,16 +98,51 @@ function extractFromModalContext(element) {
   return cleanDossierText(modal.innerText);
 }
 
+function extractDossierCodeFromRow(row, workflows) {
+  if (!row) return "";
+  const fromCfg = extractFromRowByConfig(row, workflows);
+  if (fromCfg) return fromCfg;
+  return extractFromRowCells(row);
+}
+
+function setLastActiveRow(row) {
+  if (!row) return;
+  const code = extractDossierCodeFromRow(row);
+  if (code) {
+    lastActiveDossier = { code, row, time: Date.now() };
+  }
+}
+
+function getLastActiveDossier() {
+  if (lastActiveDossier && Date.now() - lastActiveDossier.time < 30000) {
+    return lastActiveDossier.code;
+  }
+  return "";
+}
+
 function extractDossierCode(element, workflows) {
-  if (!element) return "";
+  if (!element) return getLastActiveDossier();
   const row = element.closest("tr, .ant-table-row, .el-table__row");
   if (row) {
-    const fromCfg = extractFromRowByConfig(row, workflows);
-    if (fromCfg) return fromCfg;
-    const fromCells = extractFromRowCells(row);
-    if (fromCells) return fromCells;
+    setLastActiveRow(row);
+    return extractDossierCodeFromRow(row, workflows);
   }
-  return extractFromModalContext(element);
+  const isDropdown = element.closest(
+    ".ant-dropdown, .el-dropdown-menu, [role='menu'], .dropdown-menu"
+  );
+  if (isDropdown) {
+    const fromLast = getLastActiveDossier();
+    if (fromLast) return fromLast;
+  }
+  const fromModal = extractFromModalContext(element);
+  return fromModal || getLastActiveDossier();
+}
+
+function saveLearnedColIndex(colIndex) {
+  learnedDossierColIndex = colIndex;
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.set({ ETX_766_DOSSIER_COL_INDEX: colIndex });
+  }
 }
 
 function detectDossierFromSelection() {
@@ -101,6 +159,9 @@ function detectDossierFromSelection() {
   const colIndex = cell ? cell.cellIndex : -1;
   const cleanCode = cleanDossierText(rawText) || rawText;
 
+  if (colIndex >= 0) {
+    saveLearnedColIndex(colIndex);
+  }
   return {
     code: cleanCode,
     colIndex,
@@ -108,10 +169,26 @@ function detectDossierFromSelection() {
   };
 }
 
+function setupGlobalSelectionLearning(onLearned) {
+  document.addEventListener("mouseup", () => {
+    const detected = detectDossierFromSelection();
+    if (detected && detected.colIndex >= 0 && typeof onLearned === "function") {
+      onLearned(detected);
+    }
+  }, true);
+}
+
+initLearnedIndex();
+
 if (typeof window !== "undefined") {
   window.DossierExtractor = {
     cleanDossierText,
     extractDossierCode,
+    extractDossierCodeFromRow,
     detectDossierFromSelection,
+    setLastActiveRow,
+    getLastActiveDossier,
+    saveLearnedColIndex,
+    setupGlobalSelectionLearning,
   };
 }

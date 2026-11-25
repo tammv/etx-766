@@ -67,9 +67,15 @@ function handleRecorderSelection() {
 
 function startRecording(procedureCode, procedureName) {
   isRecordingActive = true;
+  const origin = window.location.origin;
+  const pathname = window.location.pathname;
   currentRecordedProcedure = {
     procedureCode: procedureCode || "TTHC_MOI",
     procedureName: procedureName || "Thủ tục hành chính mới",
+    serviceUrl: window.location.href,
+    urlPattern: origin + pathname,
+    servicePath: pathname,
+    serviceOrigin: origin,
     steps: [],
   };
   currentRecordedSteps = [];
@@ -80,9 +86,15 @@ function startRecording(procedureCode, procedureName) {
 
 function resumeRecording(session) {
   isRecordingActive = true;
+  const origin = window.location.origin;
+  const pathname = window.location.pathname;
   currentRecordedProcedure = {
     procedureCode: session.procedureCode,
     procedureName: session.procedureName,
+    serviceUrl: session.serviceUrl || window.location.href,
+    urlPattern: session.urlPattern || (origin + pathname),
+    servicePath: session.servicePath || pathname,
+    serviceOrigin: session.serviceOrigin || origin,
     dossierColIndex: session.dossierColIndex,
     steps: session.steps || [],
   };
@@ -297,6 +309,8 @@ function commitStepFromValues(actionData, vals) {
       isActive: true,
       procedureCode: currentRecordedProcedure.procedureCode,
       procedureName: currentRecordedProcedure.procedureName,
+      serviceUrl: currentRecordedProcedure.serviceUrl,
+      urlPattern: currentRecordedProcedure.urlPattern,
       dossierColIndex: currentRecordedProcedure.dossierColIndex,
       steps: currentRecordedSteps,
     },

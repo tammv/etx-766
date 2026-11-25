@@ -20,49 +20,52 @@ function getInitialStats() {
   };
 }
 
+function calculateBreakdownValues(stats) {
+  const rec = stats.totalReceived || 0;
+  const comp = stats.totalCompleted || 0;
+  return {
+    online: rec > 0 ? ((stats.onlineDossiers || 0) / rec) * 10.0 : 0,
+    payment: rec > 0 ? ((stats.onlinePayments || 0) / rec) * 10.0 : 0,
+    digitization: rec > 0 ? ((stats.digitizedReceived || 0) / rec) * 22.0 : 0,
+    progress: comp > 0 ? ((stats.onTimeCompleted || 0) / comp) * 20.0 : 0,
+    satisfaction: stats.satisfactionScore || 18.0,
+  };
+}
+
+function determineScoreTier(total) {
+  if (total >= 80) return "Xuất sắc (>=80)";
+  if (total >= 70) return "Khá (70-<80)";
+  if (total >= 50) return "Trung bình (50-<70)";
+  return "Yếu (<50)";
+}
+
 function computeScoreBreakdown(stats) {
   const rec = stats.totalReceived || 0;
   const comp = stats.totalCompleted || 0;
-
   if (rec === 0 && comp === 0) {
     return {
       total: 0.0,
       maxScore: 86.0,
       tier: "Chưa có dữ liệu",
       breakdown: {
-        online: 0.0,
-        payment: 0.0,
-        digitization: 0.0,
-        progress: 0.0,
-        satisfaction: 0.0,
+        online: 0, payment: 0, digitization: 0, progress: 0, satisfaction: 0,
       },
     };
   }
-
-  const onlineScore = rec > 0 ? ((stats.onlineDossiers || 0) / rec) * 10.0 : 0;
-  const paymentScore = rec > 0 ? ((stats.onlinePayments || 0) / rec) * 10.0 : 0;
-  const digScore = rec > 0 ? ((stats.digitizedReceived || 0) / rec) * 22.0 : 0;
-  const progScore = comp > 0 ? ((stats.onTimeCompleted || 0) / comp) * 20.0 : 0;
-  const satScore = stats.satisfactionScore || 18.0;
-
-  const total = onlineScore + paymentScore + digScore + progScore + satScore;
-  const roundedTotal = Math.round(total * 100) / 100;
-
-  let tier = "Yếu (<50)";
-  if (roundedTotal >= 80) tier = "Xuất sắc (>=80)";
-  else if (roundedTotal >= 70) tier = "Khá (70-<80)";
-  else if (roundedTotal >= 50) tier = "Trung bình (50-<70)";
-
+  const raw = calculateBreakdownValues(stats);
+  const total = raw.online + raw.payment + raw.digitization +
+    raw.progress + raw.satisfaction;
+  const rounded = Math.round(total * 100) / 100;
   return {
-    total: roundedTotal,
+    total: rounded,
     maxScore: 86.0,
-    tier,
+    tier: determineScoreTier(rounded),
     breakdown: {
-      online: Math.round(onlineScore * 100) / 100,
-      payment: Math.round(paymentScore * 100) / 100,
-      digitization: Math.round(digScore * 100) / 100,
-      progress: Math.round(progScore * 100) / 100,
-      satisfaction: Math.round(satScore * 100) / 100,
+      online: Math.round(raw.online * 100) / 100,
+      payment: Math.round(raw.payment * 100) / 100,
+      digitization: Math.round(raw.digitization * 100) / 100,
+      progress: Math.round(raw.progress * 100) / 100,
+      satisfaction: Math.round(raw.satisfaction * 100) / 100,
     },
   };
 }
@@ -97,16 +100,44 @@ async function handleSaveWorkflow(workflow, sendResponse) {
   sendResponse({ success: true, jsonString });
 }
 
-async function handleStartRecording(code, name, sendResponse) {
+async function handleStartRecording(msg, sendResponse) {
+  const code = (typeof msg === "object" ? msg.code : msg) || "TTHC_MOI";
+  const name = (typeof msg === "object" ? msg.name : "") || "Thủ tục mới";
+  const serviceUrl = (typeof msg === "object" && msg.serviceUrl) || "";
   const session = {
     isActive: true,
-    procedureCode: code || "TTHC_MOI",
-    procedureName: name || "Thủ tục hành chính mới",
+    procedureCode: code,
+    procedureName: name,
+    serviceUrl: serviceUrl,
     steps: [],
     startedAt: Date.now(),
   };
   await chrome.storage.local.set({ [STORAGE_RECORDING_SESSION]: session });
   sendResponse({ success: true, session });
+}
+
+async function handleRegisterWarningDossier(data, sendResponse) {
+  if (!data || !data.id) {
+    if (sendResponse) sendResponse({ success: false });
+    return;
+  }
+  const store = await chrome.storage.local.get(STORAGE_STATS);
+  const stats = store[STORAGE_STATS] || getInitialStats();
+  if (!stats.warningDossiers) stats.warningDossiers = [];
+  const exists = stats.warningDossiers.some((d) => d.id === data.id);
+  if (!exists) {
+    stats.warningDossiers.push({
+      id: data.id,
+      reason: data.reason || "Nộp sau 15h00 (D+1)",
+      time: new Date().toLocaleTimeString("vi-VN"),
+      cutoffAfter15: !!data.cutoffAfter15,
+      deadlineReminder: "Cần đôn đốc trước 16h30 hôm nay",
+    });
+    await chrome.storage.local.set({ [STORAGE_STATS]: stats });
+  }
+  if (sendResponse) {
+    sendResponse({ success: true, count: stats.warningDossiers.length });
+  }
 }
 
 async function handleStopRecording(sendResponse) {
@@ -138,7 +169,8 @@ async function handleExportWorkflows(sendResponse) {
 async function handleImportWorkflows(jsonString, sendResponse) {
   try {
     const parsed = JSON.parse(jsonString);
-    const workflowsToImport = parsed.workflows || (parsed.procedureCode ? { [parsed.procedureCode]: parsed } : parsed);
+    const workflowsToImport = parsed.workflows ||
+      (parsed.procedureCode ? { [parsed.procedureCode]: parsed } : parsed);
     const data = await chrome.storage.local.get(STORAGE_WORKFLOWS);
     const merged = { ...(data[STORAGE_WORKFLOWS] || {}), ...workflowsToImport };
     await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: merged });
@@ -175,6 +207,8 @@ function getPdfStandardWorkflows() {
       procedureName: "Tiếp nhận hồ sơ trực tuyến (Theo QĐ Bộ KH&CN)",
       department: "Bộ phận Một cửa",
       targetDays: 13,
+      serviceUrl: "https://motcua.mst.gov.vn",
+      urlPattern: "https://motcua.mst.gov.vn",
       requiredDocuments: [
         "Đơn đăng ký sử dụng mã số mã vạch (Mẫu 12 NĐ 13/2022/NĐ-CP)",
         "Bản sao GCN ĐKKD / Quyết định thành lập",
@@ -387,7 +421,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message.action === "START_RECORDING") {
-    handleStartRecording(message.code, message.name, sendResponse);
+    handleStartRecording(message, sendResponse);
+    return true;
+  }
+  if (message.action === "REGISTER_WARNING_DOSSIER") {
+    handleRegisterWarningDossier(message.data, sendResponse);
     return true;
   }
   if (message.action === "STOP_RECORDING") {

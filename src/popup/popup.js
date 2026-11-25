@@ -1,29 +1,17 @@
 // Controller for Extension Popup Dashboard & Dynamic Workflow Management
 
-const STATUS_GUIDE_DATA = [
-  { code: 1, name: "Mới đăng ký", rule: "Kiểm tra đúng kênh; nộp sau 15h00 tính D0 ngày hôm sau." },
-  { code: 2, name: "Được tiếp nhận", rule: "🛑 CHẶN NẾU THIẾU FILE SCAN: 100% hồ sơ phải số hóa đầu vào." },
-  { code: 3, name: "Không tiếp nhận", rule: "Nêu rõ lý do văn bản; ghi nhận completed_at khóa luồng." },
-  { code: 4, name: "Đang xử lý", rule: "Đồng hồ tiến độ đang chạy. Cảnh báo đỏ trước hạn 24-48h." },
-  { code: 5, name: "Yêu cầu bổ sung", rule: "🛑 CHỐT CHẶN BỔ SUNG LẦN 2: Chỉ được yêu cầu DUY NHẤT 01 LẦN!" },
-  { code: 6, name: "Yêu cầu NVTC", rule: "Bắt buộc chọn thanh toán trực tuyến DVCQG (HinhThuc=2)." },
-  { code: 7, name: "Yêu cầu rút", rule: "Cần đơn xin rút chính thức. Vẫn nằm trong mẫu số tính tỷ lệ." },
-  { code: 8, name: "Từ chối xử lý", rule: "Cần văn bản ký số Lãnh đạo. Kích hoạt hoàn tiền NVTC nếu có." },
-  { code: 9, name: "Đã xử lý xong", rule: "Chốt giờ tiến độ. Chuyển Mã 9 ngay khi duyệt, không để qua đêm." },
-  { code: 10, name: "Đã trả kết quả", rule: "🛑 CHẶN NẾU THIẾU KÝ SỐ: Bắt buộc đính kèm File PDF kết quả ký số." },
-];
-
 let activeRecordingSession = null;
 
 function initTabs() {
   const tabButtons = document.querySelectorAll(".tab-btn");
+  const contents = document.querySelectorAll(".tab-content");
   tabButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
       tabButtons.forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-content").forEach((c) => c.classList.remove("active"));
+      contents.forEach((c) => c.classList.remove("active"));
       btn.classList.add("active");
-      const targetContent = document.getElementById(btn.dataset.tab);
-      if (targetContent) targetContent.classList.add("active");
+      const target = document.getElementById(btn.dataset.tab);
+      if (target) target.classList.add("active");
     });
   });
 }
@@ -51,33 +39,47 @@ function loadDashboardStats() {
   });
 }
 
+function setText(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.innerText = text;
+}
+
 function renderScoreCard(scoreResult) {
   if (!scoreResult) return;
-  document.getElementById("lbl-score").innerText = scoreResult.total > 0 ? scoreResult.total.toFixed(2) : "--";
+  const val = scoreResult.total > 0 ? scoreResult.total.toFixed(2) : "--";
+  setText("lbl-score", val);
   const tierEl = document.getElementById("lbl-tier");
-  tierEl.innerText = scoreResult.tier;
-  tierEl.style.background = scoreResult.total >= 80 ? "rgba(74, 222, 128, 0.25)" : "rgba(255, 255, 255, 0.2)";
+  if (tierEl) {
+    tierEl.innerText = scoreResult.tier;
+    tierEl.style.background = scoreResult.total >= 80
+      ? "rgba(74, 222, 128, 0.25)"
+      : "rgba(255, 255, 255, 0.2)";
+  }
 }
 
 function renderMetrics(stats, scoreResult) {
   const rec = stats.totalReceived || 0;
   const comp = stats.totalCompleted || 0;
-  const digP = rec > 0 ? Math.round(((stats.digitizedReceived || 0) / rec) * 100) : 0;
-  const payP = rec > 0 ? Math.round(((stats.onlinePayments || 0) / rec) * 100) : 0;
-  const onlP = rec > 0 ? Math.round(((stats.onlineDossiers || 0) / rec) * 100) : 0;
-  const ontP = comp > 0 ? Math.round(((stats.onTimeCompleted || 0) / comp) * 100) : 0;
+  const digP = rec > 0
+    ? Math.round(((stats.digitizedReceived || 0) / rec) * 100) : 0;
+  const payP = rec > 0
+    ? Math.round(((stats.onlinePayments || 0) / rec) * 100) : 0;
+  const onlP = rec > 0
+    ? Math.round(((stats.onlineDossiers || 0) / rec) * 100) : 0;
+  const ontP = comp > 0
+    ? Math.round(((stats.onTimeCompleted || 0) / comp) * 100) : 0;
 
-  document.getElementById("lbl-digitized").innerText = `${digP}%`;
-  document.getElementById("lbl-payment").innerText = `${payP}%`;
-  document.getElementById("lbl-online").innerText = `${onlP}%`;
-  document.getElementById("lbl-ontime").innerText = `${ontP}%`;
+  setText("lbl-digitized", `${digP}%`);
+  setText("lbl-payment", `${payP}%`);
+  setText("lbl-online", `${onlP}%`);
+  setText("lbl-ontime", `${ontP}%`);
 
   if (scoreResult && scoreResult.breakdown) {
     const b = scoreResult.breakdown;
-    document.getElementById("lbl-score-dig").innerText = `${b.digitization}/22 đ`;
-    document.getElementById("lbl-score-pay").innerText = `${b.payment}/10 đ`;
-    document.getElementById("lbl-score-online").innerText = `${b.online}/10 đ`;
-    document.getElementById("lbl-score-prog").innerText = `${b.progress}/20 đ`;
+    setText("lbl-score-dig", `${b.digitization}/22 đ`);
+    setText("lbl-score-pay", `${b.payment}/10 đ`);
+    setText("lbl-score-online", `${b.online}/10 đ`);
+    setText("lbl-score-prog", `${b.progress}/20 đ`);
   }
 }
 
@@ -92,7 +94,8 @@ function renderScoreBars(scoreResult) {
 }
 
 function setBar(barId, valId, val, maxVal) {
-  const percent = maxVal > 0 ? Math.min(100, Math.round((val / maxVal) * 100)) : 0;
+  const percent = maxVal > 0
+    ? Math.min(100, Math.round((val / maxVal) * 100)) : 0;
   const barEl = document.getElementById(barId);
   const valEl = document.getElementById(valId);
   if (barEl) barEl.style.width = `${percent}%`;
@@ -103,17 +106,20 @@ function renderWarnings(warnings) {
   const container = document.getElementById("warning-list");
   if (!container) return;
   container.innerHTML = "";
-  if (warnings.length === 0) {
-    container.innerHTML = `<div style="font-size:12px;color:#16a34a;padding:8px 0;">✅ Hiện tại chưa phát sinh cảnh báo nào!</div>`;
+  if (!warnings || warnings.length === 0) {
+    container.innerHTML =
+      `<div style="font-size:12px;color:#16a34a;padding:8px 0;">` +
+      `✅ Hiện tại chưa phát sinh cảnh báo nào!</div>`;
     return;
   }
   warnings.forEach((w) => {
     const item = document.createElement("div");
-    item.className = `warning-item ${w.level === "danger" ? "danger" : ""}`;
-    item.innerHTML = `
-      <div class="warning-dossier">${w.dossierId} (${w.procedureCode})</div>
-      <div>${w.message}</div>
-    `;
+    item.className = "warning-item danger";
+    const id = w.id || w.dossierId || "HS-UNKNOWN";
+    const reason = w.reason || w.message || "Đôn đốc trước 16h30";
+    item.innerHTML =
+      `<div class="warning-dossier">${id}</div>` +
+      `<div>⚠️ ${reason}</div>`;
     container.appendChild(item);
   });
 }
@@ -133,11 +139,10 @@ function renderRecentDossiers(dossiers) {
     const item = document.createElement("div");
     item.className = "warning-item";
     const isPay = d.type === "PAYMENT_SUCCESS";
+    const col = isPay ? "#0284c7" : "#003366";
     item.innerHTML = `
       <div style="display:flex;justify-content:space-between;">
-        <strong style="color:${isPay ? "#0284c7" : "#003366"};font-size:11.5px;">
-          📁 ${d.id}
-        </strong>
+        <strong style="color:${col};font-size:11.5px;">📁 ${d.id}</strong>
         <span style="font-size:10px;color:#64748b;">${d.time || ""}</span>
       </div>
       <div style="font-size:11px;color:${isPay ? "#15803d" : "#475569"};">
@@ -151,14 +156,50 @@ function renderGuideList() {
   const container = document.getElementById("guide-list");
   if (!container) return;
   container.innerHTML = "";
-  STATUS_GUIDE_DATA.forEach((item) => {
+  const guideData = window.STATUS_GUIDE_DATA || [];
+  guideData.forEach((item) => {
     const div = document.createElement("div");
     div.className = "guide-item";
-    div.innerHTML = `
-      <div class="guide-code">Mã ${item.code}: ${item.name}</div>
-      <div class="guide-rule">${item.rule}</div>
-    `;
+    div.innerHTML =
+      `<div class="guide-code">Mã ${item.code}: ${item.name}</div>` +
+      `<div class="guide-rule">${item.rule}</div>`;
     container.appendChild(div);
+  });
+}
+
+function updateRecordingControlsUI(bStart, bStop, sBox, mBox, msgEl) {
+  bStart.style.display = "none";
+  bStop.style.display = "block";
+  sBox.style.display = "block";
+  mBox.style.display = "block";
+  msgEl.innerHTML =
+    `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">` +
+    `🔴 ĐANG GHI NHẬN: Click vào nút trên web hoặc thêm bước!</span>`;
+  renderLiveSteps([]);
+}
+
+async function handleStartRecordClick(bStart, bStop, msgEl, sBox, mBox) {
+  const code = document.getElementById("rec-proc-code").value.trim();
+  const name = document.getElementById("rec-proc-name").value.trim() ||
+    `Thủ tục ${code}`;
+  if (!code) {
+    alert("Vui lòng nhập Mã TTHC trước khi bắt đầu!");
+    return;
+  }
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tabUrl = tab ? tab.url : "";
+  chrome.runtime.sendMessage({
+    action: "START_RECORDING", code, name, serviceUrl: tabUrl,
+  }, async () => {
+    if (tab) {
+      chrome.tabs.sendMessage(tab.id, {
+        action: "START_RECORDING", code, name,
+      });
+    }
+    activeRecordingSession = {
+      procedureCode: code, procedureName: name, serviceUrl: tabUrl, steps: [],
+    };
+    updateRecordingControlsUI(bStart, bStop, sBox, mBox, msgEl);
   });
 }
 
@@ -170,49 +211,57 @@ function setupRecorderControls() {
   const manualBox = document.getElementById("rec-manual-step-box");
 
   checkActiveRecordingSession(btnStart, btnStop, msgEl, stepsBox, manualBox);
-
-  btnStart.onclick = async () => {
-    const code = document.getElementById("rec-proc-code").value.trim();
-    const name = document.getElementById("rec-proc-name").value.trim() || `Thủ tục ${code}`;
-    if (!code) {
-      alert("Vui lòng nhập Mã TTHC trước khi bắt đầu!");
-      return;
-    }
-    chrome.runtime.sendMessage({ action: "START_RECORDING", code, name }, async () => {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tab) chrome.tabs.sendMessage(tab.id, { action: "START_RECORDING", code, name });
-
-      activeRecordingSession = { procedureCode: code, procedureName: name, steps: [] };
-      btnStart.style.display = "none";
-      btnStop.style.display = "block";
-      stepsBox.style.display = "block";
-      manualBox.style.display = "block";
-      msgEl.innerHTML = `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">🔴 ĐANG GHI NHẬN: Click vào nút trên web hoặc thêm bước bên dưới!</span>`;
-      renderLiveSteps([]);
-    });
+  btnStart.onclick = () => {
+    handleStartRecordClick(btnStart, btnStop, msgEl, stepsBox, manualBox);
   };
-
-  btnStop.onclick = async () => {
+  btnStop.onclick = () => {
     finishRecordingFromPopup(btnStart, btnStop, msgEl, stepsBox, manualBox);
   };
-
   setupManualStepAdder();
 }
 
-function checkActiveRecordingSession(btnStart, btnStop, msgEl, stepsBox, manualBox) {
+function checkActiveRecordingSession(bStart, bStop, msgEl, sBox, mBox) {
   chrome.runtime.sendMessage({ action: "GET_RECORDING_SESSION" }, (res) => {
     if (res && res.session && res.session.isActive) {
       activeRecordingSession = res.session;
-      btnStart.style.display = "none";
-      btnStop.style.display = "block";
-      stepsBox.style.display = "block";
-      manualBox.style.display = "block";
-      document.getElementById("rec-proc-code").value = res.session.procedureCode || "";
-      document.getElementById("rec-proc-name").value = res.session.procedureName || "";
-      msgEl.innerHTML = `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">🔴 ĐANG GHI NHẬN: Thanh công cụ đang mở trên trang web.</span>`;
+      bStart.style.display = "none";
+      bStop.style.display = "block";
+      sBox.style.display = "block";
+      mBox.style.display = "block";
+      document.getElementById("rec-proc-code").value =
+        res.session.procedureCode || "";
+      document.getElementById("rec-proc-name").value =
+        res.session.procedureName || "";
+      msgEl.innerHTML =
+        `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">` +
+        `🔴 ĐANG GHI NHẬN: Thanh công cụ đang mở trên trang web.</span>`;
       renderLiveSteps(res.session.steps || []);
     }
   });
+}
+
+function appendManualStep(actionName, statusCode) {
+  const steps = (activeRecordingSession &&
+    activeRecordingSession.steps) || [];
+  steps.push({
+    order: steps.length + 1,
+    actionName,
+    statusCode,
+    requiresScan: statusCode === 2,
+    requiresSignedResult: statusCode === 10,
+  });
+  if (!activeRecordingSession) {
+    const code = document.getElementById("rec-proc-code").value.trim() ||
+      "TTHC_MOI";
+    activeRecordingSession = {
+      procedureCode: code, procedureName: code, steps: [],
+    };
+  }
+  activeRecordingSession.steps = steps;
+  chrome.storage.local.set({
+    ETX_766_RECORDING_SESSION: { ...activeRecordingSession, isActive: true },
+  });
+  renderLiveSteps(steps);
 }
 
 function setupManualStepAdder() {
@@ -223,23 +272,7 @@ function setupManualStepAdder() {
     const statusSelect = document.getElementById("manual-step-status");
     const actionName = nameInput.value.trim() || "Thao tác";
     const statusCode = parseInt(statusSelect.value, 10);
-
-    const steps = (activeRecordingSession && activeRecordingSession.steps) || [];
-    const newStep = {
-      order: steps.length + 1,
-      actionName: actionName,
-      statusCode: statusCode,
-      requiresScan: statusCode === 2,
-      requiresSignedResult: statusCode === 10,
-    };
-    steps.push(newStep);
-    if (!activeRecordingSession) {
-      const code = document.getElementById("rec-proc-code").value.trim() || "TTHC_MOI";
-      activeRecordingSession = { procedureCode: code, procedureName: code, steps: [] };
-    }
-    activeRecordingSession.steps = steps;
-    chrome.storage.local.set({ ETX_766_RECORDING_SESSION: { ...activeRecordingSession, isActive: true } });
-    renderLiveSteps(steps);
+    appendManualStep(actionName, statusCode);
     nameInput.value = "";
   };
 }
@@ -250,114 +283,169 @@ function renderLiveSteps(steps) {
   if (countEl) countEl.innerText = steps.length;
   if (!listEl) return;
   if (steps.length === 0) {
-    listEl.innerHTML = `<span style="color:#94a3b8;font-style:italic;">Chưa có bước nào. Hãy click nút trên web Một cửa hoặc nhập ở trên!</span>`;
+    listEl.innerHTML =
+      `<span style="color:#94a3b8;font-style:italic;">` +
+      `Chưa có bước nào. Hãy click nút trên web Một cửa hoặc nhập!</span>`;
     return;
   }
   listEl.innerHTML = steps.map((s) => `
     <div style="padding:2px 0;color:#334155;">
-      <strong>Bước ${s.order}:</strong> "${s.actionName}" ➔ <span style="color:#0284c7;font-weight:bold;">Mã ${s.statusCode}</span>
+      <strong>Bước ${s.order}:</strong> "${s.actionName}" ➔ ` +
+      `<span style="color:#0284c7;font-weight:bold;">Mã ${s.statusCode}</span>
     </div>
   `).join("");
 }
 
-function finishRecordingFromPopup(btnStart, btnStop, msgEl, stepsBox, manualBox) {
-  const code = document.getElementById("rec-proc-code").value.trim() || (activeRecordingSession && activeRecordingSession.procedureCode) || "TTHC_1";
-  const name = document.getElementById("rec-proc-name").value.trim() || (activeRecordingSession && activeRecordingSession.procedureName) || `Thủ tục ${code}`;
-  const steps = (activeRecordingSession && activeRecordingSession.steps && activeRecordingSession.steps.length > 0)
-    ? activeRecordingSession.steps
-    : [
-        { order: 1, actionName: "Tiếp nhận hồ sơ", statusCode: 2, requiresScan: true },
-        { order: 2, actionName: "Trả kết quả", statusCode: 10, requiresSignedResult: true }
-      ];
-
-  const workflow = {
+function buildRecordedWorkflow(code, name, steps) {
+  const serviceUrl = (activeRecordingSession &&
+    activeRecordingSession.serviceUrl) || "";
+  return {
     procedureCode: code,
     procedureName: name,
     department: "Bộ phận Một cửa",
     targetDays: 5,
+    serviceUrl: serviceUrl,
+    urlPattern: serviceUrl ? serviceUrl.split("?")[0] : "",
     steps: steps,
     recordedAt: new Date().toISOString(),
   };
+}
 
-  chrome.runtime.sendMessage({ action: "SAVE_WORKFLOW", workflow: workflow }, () => {
+function finishRecordingFromPopup(bStart, bStop, msgEl, sBox, mBox) {
+  const codeIn = document.getElementById("rec-proc-code").value.trim();
+  const nameIn = document.getElementById("rec-proc-name").value.trim();
+  const sess = activeRecordingSession;
+  const code = codeIn || (sess && sess.procedureCode) || "TTHC_1";
+  const name = nameIn || (sess && sess.procedureName) || `Thủ tục ${code}`;
+  const recorded = (sess && sess.steps) || [];
+  const defaultSteps = [
+    { order: 1, actionName: "Tiếp nhận", statusCode: 2, requiresScan: true },
+    {
+      order: 2,
+      actionName: "Trả kết quả",
+      statusCode: 10,
+      requiresSignedResult: true,
+    },
+  ];
+  const steps = recorded.length > 0 ? recorded : defaultSteps;
+  const workflow = buildRecordedWorkflow(code, name, steps);
+  chrome.runtime.sendMessage({ action: "SAVE_WORKFLOW", workflow }, () => {
     downloadWorkflowJson(workflow);
-    btnStart.style.display = "block";
-    btnStop.style.display = "none";
-    stepsBox.style.display = "none";
-    manualBox.style.display = "none";
-    msgEl.innerHTML = `<span style="color:#16a34a;font-size:11.5px;font-weight:600;">✅ Đã lưu thủ tục "${code}" (${steps.length} bước) & Tải xuống JSON!</span>`;
+    bStart.style.display = "block";
+    bStop.style.display = "none";
+    sBox.style.display = "none";
+    mBox.style.display = "none";
+    msgEl.innerHTML =
+      `<span style="color:#16a34a;font-size:11.5px;font-weight:600;">` +
+      `✅ Đã lưu "${code}" (${steps.length} bước) & Tải xuống JSON!</span>`;
     loadWorkflowsList();
   });
 }
 
-function downloadWorkflowJson(workflow) {
-  const jsonStr = JSON.stringify(workflow, null, 2);
-  const blob = new Blob([jsonStr], { type: "application/json" });
+function downloadBlob(content, filename) {
+  const blob = new Blob([content], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `kich-ban-thao-tac-${workflow.procedureCode || "766"}.json`;
+  a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
 }
 
-function setupExportImport() {
-  const btnExport = document.getElementById("btn-export-json");
-  const fileInput = document.getElementById("file-import-json");
-  const btnReset = document.getElementById("btn-reset-data");
-  const importMsg = document.getElementById("import-status-msg");
+function downloadWorkflowJson(workflow) {
+  const jsonStr = JSON.stringify(workflow, null, 2);
+  downloadBlob(jsonStr, `kich-ban-${workflow.procedureCode || "766"}.json`);
+}
 
-  btnExport.onclick = () => {
-    chrome.runtime.sendMessage({ action: "EXPORT_WORKFLOWS" }, (response) => {
-      if (!response || !response.jsonString) return;
-      const blob = new Blob([response.jsonString], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `kich-ban-thao-tac-766-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+function bindExportButton(btn) {
+  if (!btn) return;
+  btn.onclick = () => {
+    chrome.runtime.sendMessage({ action: "EXPORT_WORKFLOWS" }, (res) => {
+      if (!res || !res.jsonString) return;
+      const d = new Date().toISOString().slice(0, 10);
+      downloadBlob(res.jsonString, `kich-ban-766-${d}.json`);
     });
   };
+}
 
-  fileInput.onchange = (e) => {
+function bindImportInput(input, importMsg) {
+  if (!input) return;
+  input.onchange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = event.target.result;
-      chrome.runtime.sendMessage({ action: "IMPORT_WORKFLOWS", jsonString: content }, (res) => {
-        if (res && res.success) {
-          importMsg.innerHTML = `<span style="color:#16a34a;">✅ Nhập thành công ${res.importedCount} kịch bản!</span>`;
-          loadWorkflowsList();
-        } else {
-          importMsg.innerHTML = `<span style="color:#ef4444;">❌ Lỗi nhập file: ${res.error}</span>`;
+    reader.onload = (evt) => {
+      chrome.runtime.sendMessage(
+        { action: "IMPORT_WORKFLOWS", jsonString: evt.target.result },
+        (res) => {
+          const ok = res && res.success;
+          importMsg.innerHTML = ok
+            ? `<span style="color:#16a34a;">✅ Đã nhập ` +
+              `${res.importedCount} kịch bản!</span>`
+            : `<span style="color:#ef4444;">❌ Lỗi: ${res.error}</span>`;
+          if (ok) loadWorkflowsList();
         }
-      });
+      );
     };
     reader.readAsText(file);
   };
+}
 
-  if (btnReset) {
-    btnReset.onclick = () => {
-      if (confirm("Bạn có chắc chắn muốn đặt lại (xóa) toàn bộ kịch bản và dữ liệu thống kê?")) {
-        chrome.runtime.sendMessage({ action: "RESET_DATA" }, () => {
-          loadWorkflowsList();
-          loadDashboardStats();
-          alert("Đã đặt lại dữ liệu sạch thành công!");
-        });
-      }
-    };
-  }
+function bindResetButton(btn) {
+  if (!btn) return;
+  btn.onclick = () => {
+    if (confirm("Đặt lại (xóa) toàn bộ kịch bản và dữ liệu?")) {
+      chrome.runtime.sendMessage({ action: "RESET_DATA" }, () => {
+        loadWorkflowsList();
+        loadDashboardStats();
+        alert("Đã đặt lại dữ liệu thành công!");
+      });
+    }
+  };
+}
+
+function setupExportImport() {
+  bindExportButton(document.getElementById("btn-export-json"));
+  bindImportInput(
+    document.getElementById("file-import-json"),
+    document.getElementById("import-status-msg")
+  );
+  bindResetButton(document.getElementById("btn-reset-data"));
 }
 
 function deleteWorkflow(code) {
-  if (!confirm(`Bạn có chắc chắn muốn xóa thủ tục "${code}"?`)) return;
+  if (!confirm(`Xóa thủ tục "${code}"?`)) return;
   chrome.runtime.sendMessage({ action: "DELETE_WORKFLOW", code }, (res) => {
-    if (res && res.success) {
-      loadWorkflowsList();
-    }
+    if (res && res.success) loadWorkflowsList();
   });
+}
+
+function renderWorkflowItem(wf) {
+  const div = document.createElement("div");
+  div.className = "workflow-summary-item";
+  div.style = "display:flex;justify-content:space-between;align-items:center;" +
+    "padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;" +
+    "border-radius:4px;margin-bottom:4px;";
+  const count = (wf.steps || []).length;
+  div.innerHTML = `
+    <div style="flex:1;overflow:hidden;padding-right:6px;">
+      <strong style="color:#003366;font-size:11.5px;">` +
+        `${wf.procedureCode}</strong>
+      <span style="color:#64748b;font-size:10.5px;margin-left:4px;">` +
+        `(${count} bước)</span>
+    </div>
+    <div style="display:flex;gap:4px;">
+      <button class="btn btn-primary btn-dl-wf" ` +
+        `style="padding:2px 6px;font-size:10px;">Tải JSON</button>
+      <button class="btn btn-danger-sm btn-del-wf" ` +
+        `style="padding:2px 6px;font-size:10px;">🗑️ Xóa</button>
+    </div>
+  `;
+  div.querySelector(".btn-dl-wf").onclick = () => downloadWorkflowJson(wf);
+  div.querySelector(".btn-del-wf").onclick = () => {
+    deleteWorkflow(wf.procedureCode);
+  };
+  return div;
 }
 
 function loadWorkflowsList() {
@@ -368,27 +456,12 @@ function loadWorkflowsList() {
     container.innerHTML = "";
     const list = Object.values(response.workflows);
     if (list.length === 0) {
-      container.innerHTML = `<div style="font-size:11px;color:#64748b;padding:4px 0;">Chưa có kịch bản nào. Hãy bấm 'Nạp 03 Kịch bản mẫu', hoặc bấm 'Bắt đầu Ghi thao tác'!</div>`;
+      container.innerHTML =
+        `<div style="font-size:11px;color:#64748b;padding:4px 0;">` +
+        `Chưa có kịch bản. Bấm 'Ghi thao tác' hoặc 'Nạp mẫu'!</div>`;
       return;
     }
-    list.forEach((wf) => {
-      const div = document.createElement("div");
-      div.className = "workflow-summary-item";
-      div.style = "display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:4px;margin-bottom:4px;";
-      div.innerHTML = `
-        <div style="flex:1;overflow:hidden;padding-right:6px;">
-          <strong style="color:#003366;font-size:11.5px;">${wf.procedureCode}</strong>
-          <span style="color:#64748b;font-size:10.5px;margin-left:4px;">(${(wf.steps || []).length} bước)</span>
-        </div>
-        <div style="display:flex;gap:4px;">
-          <button class="btn btn-primary btn-dl-wf" style="padding:2px 6px;font-size:10px;">Tải JSON</button>
-          <button class="btn btn-danger-sm btn-del-wf" style="padding:2px 6px;font-size:10px;background:#fee2e2;color:#dc2626;border:1px solid #fca5a5;">🗑️ Xóa</button>
-        </div>
-      `;
-      div.querySelector(".btn-dl-wf").onclick = () => downloadWorkflowJson(wf);
-      div.querySelector(".btn-del-wf").onclick = () => deleteWorkflow(wf.procedureCode);
-      container.appendChild(div);
-    });
+    list.forEach((wf) => container.appendChild(renderWorkflowItem(wf)));
   });
 }
 
@@ -398,86 +471,14 @@ function setupPdfWorkflowsLoader() {
     btnLoad.onclick = () => {
       chrome.runtime.sendMessage({ action: "LOAD_PDF_WORKFLOWS" }, (res) => {
         if (res && res.success) {
-          alert(`Đã nạp thành công ${res.count} kịch bản chuẩn Một cửa Bộ KH&CN!`);
+          alert(`Đã nạp ${res.count} kịch bản chuẩn Một cửa Bộ KH&CN!`);
           loadWorkflowsList();
         }
       });
     };
   }
-
   const btnRefresh = document.getElementById("btn-refresh-score");
-  if (btnRefresh) {
-    btnRefresh.onclick = () => {
-      loadDashboardStats();
-    };
-  }
-}
-
-function renderOfficerPreview(box, data) {
-  const { name, ward, score, tier, b, nowStr } = data;
-  box.style.display = "block";
-  box.innerHTML = `
-    <div style="color:#15803d;font-weight:700;font-size:12.5px;` +
-      `margin-bottom:8px;display:flex;align-items:center;gap:6px;">
-      <span>✅ BÁO CÁO 766 ĐÃ ĐƯỢC LẬP THÀNH CÔNG!</span>
-    </div>
-    <div style="font-size:12px;color:#1e293b;line-height:1.6;">
-      <div><strong>Họ tên cán bộ:</strong> ${name}</div>
-      <div><strong>Đơn vị công tác:</strong> ${ward}</div>
-      <div><strong>Thời gian lập:</strong> ${nowStr}</div>
-      <div><strong>Điểm đánh giá:</strong> ` +
-        `<span style="color:#0284c7;font-weight:800;font-size:13.5px;">` +
-        `${score}/86 đ</span> (${tier})</div>
-      <div style="margin-top:8px;padding:8px;background:#f8fafc;` +
-        `border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;">
-        <div>• 1. Số hóa hồ sơ: <strong>${b.digitization || 0}/22 đ</strong></div>
-        <div>• 2. Tiến độ giải quyết: <strong>${b.progress || 0}/20 đ</strong></div>
-        <div>• 3. DVC trực tuyến: <strong>${b.online || 0}/10 đ</strong></div>
-        <div>• 4. Thanh toán online: <strong>${b.payment || 0}/10 đ</strong></div>
-      </div>
-      <div style="margin-top:8px;color:#0369a1;font-size:11px;font-style:italic;">
-        ℹ️ Chế độ xem trước: Bản ghi giám sát sẵn sàng gửi lên máy chủ C12!
-      </div>
-    </div>
-  `;
-  box.scrollIntoView({ behavior: "smooth" });
-}
-
-function handleOfficerReportSubmit(nameInput, wardInput, previewBox) {
-  const name = nameInput ? nameInput.value.trim() : "";
-  const ward = wardInput ? wardInput.value.trim() : "";
-  if (!name || !ward) {
-    alert("Vui lòng nhập đầy đủ Họ tên và Phường/Xã cán bộ!");
-    return;
-  }
-  chrome.storage.local.set({ ETX_766_OFFICER_INFO: { name, ward } });
-  chrome.runtime.sendMessage({ action: "GET_STATS" }, (response) => {
-    const sc = response && response.scoreResult;
-    const score = (sc && sc.total) ? sc.total.toFixed(2) : "50.00";
-    const tier = (sc && sc.tier) || "Đang đánh giá";
-    const b = (sc && sc.breakdown) || {};
-    const nowStr = new Date().toLocaleString("vi-VN");
-    renderOfficerPreview(previewBox, { name, ward, score, tier, b, nowStr });
-  });
-}
-
-function setupOfficerReport() {
-  const nameInput = document.getElementById("report-officer-name");
-  const wardInput = document.getElementById("report-officer-ward");
-  const btnSubmit = document.getElementById("btn-submit-report");
-  const previewBox = document.getElementById("report-preview-box");
-  if (!btnSubmit) return;
-
-  chrome.storage.local.get("ETX_766_OFFICER_INFO", (res) => {
-    if (res && res.ETX_766_OFFICER_INFO) {
-      if (nameInput) nameInput.value = res.ETX_766_OFFICER_INFO.name || "";
-      if (wardInput) wardInput.value = res.ETX_766_OFFICER_INFO.ward || "";
-    }
-  });
-
-  btnSubmit.onclick = () => {
-    handleOfficerReportSubmit(nameInput, wardInput, previewBox);
-  };
+  if (btnRefresh) btnRefresh.onclick = loadDashboardStats;
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -488,5 +489,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupExportImport();
   setupPdfWorkflowsLoader();
   loadWorkflowsList();
-  setupOfficerReport();
+  if (window.OfficerReport) {
+    window.OfficerReport.setupOfficerReport();
+  }
 });

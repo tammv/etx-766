@@ -86,7 +86,8 @@ function ensureShadowRoot() {
   if (shadowRoot) return shadowRoot;
   shadowContainer = document.createElement("div");
   shadowContainer.id = "etx766-shadow-host";
-  shadowContainer.style = "position:fixed;top:0;left:0;width:100vw;height:100vh;" +
+  shadowContainer.style =
+    "position:fixed;top:0;left:0;width:100vw;height:100vh;" +
     "z-index:2147483647;pointer-events:none;";
   document.body.appendChild(shadowContainer);
   shadowRoot = shadowContainer.attachShadow({ mode: "open" });
@@ -266,7 +267,8 @@ function buildGuideModalHtml(procedure, reqDocs, steps) {
     </div>
     <div>
       <strong style="display:block;margin-bottom:6px;color:#0f172a;` +
-        `font-size:13px;">🗺️ Lộ trình các bước thực hiện trên phần mềm:</strong>
+        `font-size:13px;">` +
+        `🗺️ Lộ trình các bước thực hiện trên phần mềm:</strong>
       ${renderGuideStepsHtml(steps)}
     </div>
     ${guideLink}
