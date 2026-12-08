@@ -2,6 +2,8 @@
 
 const STORAGE_EVENT_QUEUE = "ETX_766_EVENT_QUEUE";
 const STORAGE_OFFICER_INFO = "ETX_766_OFFICER_INFO";
+const STORAGE_DEVICE_AUTH = "ETX_766_DEVICE_AUTH";
+const DEFAULT_HCCCD_BASE_URL = "http://localhost:8766";
 const MAX_QUEUE_SIZE = 500;
 
 function generateEventId() {
@@ -12,12 +14,14 @@ function generateEventId() {
 function createDossierEvent(params) {
   const nowIso = new Date().toISOString();
   return {
+    type: "dossier_transition",
     eventId: generateEventId(),
     dossierCode: (params.dossierCode || "").trim(),
     procedureCode: params.procedureCode || "",
     softwareId: params.softwareId || "btp-hotich",
     unitId: params.unitId || "nhs",
     officerId: params.officerId || "can-bo-mot-cua",
+    username: params.officerName || params.officerId || "",
     role: params.role || "officer",
     fromStatus: Number(params.fromStatus) || 1,
     toStatus: Number(params.toStatus) || 2,
@@ -89,20 +93,82 @@ async function enqueueDossierEvent(eventObj) {
   return trimmed.length;
 }
 
-async function flushEventQueue(backendSyncUrl) {
-  const store = await chrome.storage.local.get(STORAGE_EVENT_QUEUE);
+async function activateDeviceOnBackend(baseUrl, activationCode) {
+  const cleanBase = (baseUrl || DEFAULT_HCCCD_BASE_URL).replace(/\/+$/, "");
+  const resp = await fetch(`${cleanBase}/ext/activation/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: (activationCode || "").trim() }),
+  });
+  const body = await resp.json().catch(() => ({}));
+  if (!resp.ok || !body.deviceKey) {
+    return {
+      success: false,
+      error: body.error || `HTTP ${resp.status}`,
+    };
+  }
+  const auth = {
+    apiBaseUrl: cleanBase,
+    deviceKey: body.deviceKey,
+    officer: body.officer,
+    unitId: body.unitId,
+    unitName: body.unitName,
+    activatedAt: body.activatedAt,
+    revoked: false,
+  };
+  await chrome.storage.local.set({
+    [STORAGE_DEVICE_AUTH]: auth,
+    [STORAGE_OFFICER_INFO]: {
+      name: (body.officer && body.officer.name) || "",
+      ward: body.unitName || "",
+    },
+    ETX_766_CONFIG: { backendSyncUrl: `${cleanBase}/ext/events` },
+  });
+  await flushEventQueue(`${cleanBase}/ext/events`, body.deviceKey);
+  return { success: true, auth };
+}
+
+async function flushEventQueue(backendSyncUrl, deviceKey) {
+  const store = await chrome.storage.local.get([
+    STORAGE_EVENT_QUEUE,
+    STORAGE_DEVICE_AUTH,
+  ]);
   const queue = Array.isArray(store[STORAGE_EVENT_QUEUE])
     ? store[STORAGE_EVENT_QUEUE]
     : [];
-  if (queue.length === 0 || !backendSyncUrl) {
-    return { flushed: 0, remaining: queue.length, skipped: !backendSyncUrl };
+  const auth = store[STORAGE_DEVICE_AUTH] || {};
+  if (auth.revoked && !deviceKey) {
+    return {
+      flushed: 0,
+      remaining: queue.length,
+      revoked: true,
+      error: "Thiết bị đã bị thu hồi",
+    };
   }
+  const key = deviceKey || auth.deviceKey || "";
+  const url = backendSyncUrl ||
+    (auth.apiBaseUrl ? `${auth.apiBaseUrl}/ext/events` : "");
+  if (queue.length === 0 || !url) {
+    return { flushed: 0, remaining: queue.length, skipped: !url };
+  }
+  const headers = { "Content-Type": "application/json" };
+  if (key) headers.Authorization = `Device ${key}`;
   try {
-    const resp = await fetch(backendSyncUrl, {
+    const resp = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ events: queue }),
     });
+    if (resp.status === 401) {
+      auth.revoked = true;
+      await chrome.storage.local.set({ [STORAGE_DEVICE_AUTH]: auth });
+      return {
+        flushed: 0,
+        remaining: queue.length,
+        revoked: true,
+        error: "Thiết bị đã bị Lãnh đạo thu hồi",
+      };
+    }
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     await chrome.storage.local.set({ [STORAGE_EVENT_QUEUE]: [] });
     return { flushed: queue.length, remaining: 0, skipped: false };

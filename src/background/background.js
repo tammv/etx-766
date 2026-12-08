@@ -746,6 +746,22 @@ async function handleGetDossierStates(sendResponse) {
   });
 }
 
+async function handleActivateDevice(payload, sendResponse) {
+  try {
+    const res = await activateDeviceOnBackend(
+      payload && payload.baseUrl,
+      payload && payload.code
+    );
+    sendResponse(res);
+  } catch (err) {
+    sendResponse({ success: false, error: err.message });
+  }
+}
+
+async function handleGetDeviceAuth(sendResponse) {
+  const store = await chrome.storage.local.get(STORAGE_DEVICE_AUTH);
+  sendResponse({ success: true, auth: store[STORAGE_DEVICE_AUTH] || null });
+}
 async function handleFlushEventQueue(syncUrl, sendResponse) {
   const store = await chrome.storage.local.get("ETX_766_CONFIG");
   const cfg = store.ETX_766_CONFIG || {};
@@ -838,6 +854,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "FLUSH_EVENT_QUEUE") {
     handleFlushEventQueue(message.syncUrl, sendResponse);
+    return true;
+  }
+  if (message.action === "ACTIVATE_DEVICE") {
+    handleActivateDevice(message.data, sendResponse);
+    return true;
+  }
+  if (message.action === "GET_DEVICE_AUTH") {
+    handleGetDeviceAuth(sendResponse);
     return true;
   }
 });

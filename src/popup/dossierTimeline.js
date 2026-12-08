@@ -7,13 +7,20 @@ function formatShortTime(isoStr) {
   return d.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 }
 
+const FRIENDLY_SOURCE = {
+  auto_click: "Tự ghi nhận",
+  auto_list: "Tự quét danh sách",
+  auto_inferred: "Tự cập nhật",
+  manual_officer: "Cán bộ tự nhập",
+};
+
 function renderSlaAlertsBox(alerts) {
   const box = document.getElementById("sla-alerts-list");
   if (!box) return;
   if (!alerts || alerts.length === 0) {
     box.innerHTML =
       `<div style="font-size:11px;color:#16a34a;padding:2px 0;">` +
-      `✅ Không có hồ sơ vi phạm cảnh báo SLA (R6 / R4a / R4b).</div>`;
+      `✅ Tất cả hồ sơ đều đang đúng tiến độ.</div>`;
     return;
   }
   box.innerHTML = alerts.map((a) => {
@@ -22,7 +29,7 @@ function renderSlaAlertsBox(alerts) {
     return `
       <div style="background:${bg};color:${fg};padding:5px 7px;` +
         `border-radius:4px;font-size:11px;margin-bottom:4px;font-weight:600;">
-        🚨 [${a.rule}] <strong>${a.dossierCode}</strong>: ${a.message}
+        ⏰ <strong>${a.dossierCode}</strong>: ${a.message}
       </div>`;
   }).join("");
 }
@@ -36,12 +43,13 @@ function buildTimelineHtml(timeline) {
     const who = step.assignee
       ? ` → <em>${step.assignee}</em>`
       : "";
+    const srcLabel = FRIENDLY_SOURCE[step.source] || "Tự ghi nhận";
     return `
       <div style="font-size:10.5px;color:#334155;padding:2px 0;` +
         `border-left:2px solid #93c5fd;padding-left:6px;margin-bottom:2px;">
         <strong>${t}</strong> · Mã ${step.fromStatus}→<strong>${step.toStatus}</strong>
         (${step.actionLabel || ""})${who}
-        <span style="color:#64748b;">[${step.source}]</span>
+        <span style="color:#64748b;">· ${srcLabel}</span>
       </div>`;
   }).join("");
 }
@@ -94,7 +102,10 @@ function refreshDossierTimelinePanel() {
     renderDossierTimelineCards(res.dossierStates || {});
     const badge = document.getElementById("lbl-event-queue-count");
     if (badge) {
-      badge.innerText = `Hàng đợi: ${res.queueCount || 0} sự kiện`;
+      const cnt = res.queueCount || 0;
+      badge.innerText = cnt === 0 ? "Đã gửi đủ ✓" : `Chờ gửi: ${cnt} bước`;
+      badge.style.background = cnt === 0 ? "#dcfce7" : "#fef3c7";
+      badge.style.color = cnt === 0 ? "#166534" : "#92400e";
     }
   });
 }
@@ -117,17 +128,66 @@ function setupEventQueueSync() {
         if (res && res.skipped) {
           msgEl.innerHTML =
             `<span style="color:#92400e;font-size:10.5px;">` +
-            `ℹ️ Chưa nhập URL Backend. Đang giữ ${res.remaining} sự kiện offline.</span>`;
+            `ℹ️ Chưa kết nối máy chủ phường. Đang giữ tạm ${res.remaining} bước trên máy.</span>`;
         } else if (res && res.success) {
           msgEl.innerHTML =
             `<span style="color:#166534;font-size:10.5px;">` +
-            `✅ Đã đồng bộ ${res.flushed} sự kiện lên Backend!</span>`;
+            `✅ Đã gửi ${res.flushed} bước xử lý lên hệ thống phường!</span>`;
         } else {
           msgEl.innerHTML =
             `<span style="color:#b91c1c;font-size:10.5px;">` +
-            `⚠️ Lỗi đồng bộ (${(res && res.error) || "offline"}), giữ lại ${res ? res.remaining : 0} sự kiện để thử lại.</span>`;
+            `⚠️ Chưa gửi được (mất mạng hoặc chưa kết nối), sẽ tự gửi lại sau.</span>`;
         }
         refreshDossierTimelinePanel();
+      }
+    );
+  };
+}
+
+function setupDeviceActivation() {
+  const statusEl = document.getElementById("device-auth-status");
+  const codeInput = document.getElementById("activation-code-input");
+  const urlInput = document.getElementById("backend-sync-url");
+  const btn = document.getElementById("btn-activate-device");
+  if (!btn || !statusEl) return;
+  const renderAuth = (auth) => {
+    if (!auth || !auth.officer) return;
+    if (auth.revoked) {
+      statusEl.style.color = "#b91c1c";
+      statusEl.innerText =
+        `🔴 Máy của ${auth.officer.name} đã tạm ngưng kết nối — vui lòng xin mã mới!`;
+      return;
+    }
+    statusEl.style.color = "#166534";
+    statusEl.innerText =
+      `🟢 Đã kết nối: ${auth.officer.name} (${auth.unitName || ""})`;
+    const nameEl = document.getElementById("report-officer-name");
+    const wardEl = document.getElementById("report-officer-ward");
+    if (nameEl) nameEl.value = auth.officer.name || "";
+    if (wardEl) wardEl.value = auth.unitName || "";
+  };
+  chrome.runtime.sendMessage({ action: "GET_DEVICE_AUTH" }, (res) => {
+    if (res && res.auth) renderAuth(res.auth);
+  });
+  btn.onclick = () => {
+    const code = codeInput ? codeInput.value.trim() : "";
+    if (!code) return;
+    const rawUrl = urlInput ? urlInput.value.trim() : "";
+    const baseUrl = rawUrl
+      ? rawUrl.replace(/\/ext\/events\/?$/, "")
+      : "http://localhost:8766";
+    chrome.runtime.sendMessage(
+      { action: "ACTIVATE_DEVICE", data: { baseUrl, code } },
+      (res) => {
+        if (res && res.success) {
+          renderAuth(res.auth);
+          if (codeInput) codeInput.value = "";
+          refreshDossierTimelinePanel();
+        } else {
+          statusEl.style.color = "#b91c1c";
+          statusEl.innerText =
+            `⚠️ Mã kết nối không đúng hoặc đã hết hạn. Vui lòng kiểm tra lại!`;
+        }
       }
     );
   };
@@ -136,6 +196,7 @@ function setupEventQueueSync() {
 function initDossierTimeline() {
   refreshDossierTimelinePanel();
   setupEventQueueSync();
+  setupDeviceActivation();
 }
 
 if (typeof window !== "undefined") {
