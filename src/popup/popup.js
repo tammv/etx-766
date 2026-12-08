@@ -173,15 +173,60 @@ function updateRecordingControlsUI(bStart, bStop, sBox, mBox, msgEl) {
   sBox.style.display = "block";
   mBox.style.display = "block";
   msgEl.innerHTML =
-    `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">` +
-    `🔴 ĐANG GHI NHẬN: Click vào nút trên web hoặc thêm bước!</span>`;
+    `<span style="color:#0284c7;font-size:11.5px;font-weight:600;">` +
+    `🟢 ĐANG BẬT: Lướt web tự do, đến nút chuyển trạng thái bấm ` +
+    `"🎯 Chấm 1 nút" (hoặc Alt+G)!</span>`;
   renderLiveSteps([]);
+}
+
+async function sendStartRecordingToTab(tab, payload) {
+  if (!tab || !tab.id) return;
+  const url = tab.url || "";
+  if (url.startsWith("chrome://") || url.startsWith("edge://") || url.startsWith("about:")) {
+    return;
+  }
+  chrome.tabs.sendMessage(tab.id, payload, async () => {
+    if (!chrome.runtime.lastError) return;
+    // Content script chưa được nạp (do tab mở trước khi cài/reload extension) -> tự động inject
+    try {
+      await chrome.scripting.insertCSS({
+        target: { tabId: tab.id, allFrames: true },
+        files: ["src/content/content.css"],
+      });
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        files: [
+          "src/utils/constants.js",
+          "src/utils/dateHelper.js",
+          "src/services/dossierExtractor.js",
+          "src/content/uiOverlay.js",
+          "src/content/recorderModal.js",
+          "src/content/workflowRecorder.js",
+          "src/content/preflightValidator.js",
+          "src/content/content.js",
+        ],
+      });
+      chrome.tabs.sendMessage(tab.id, payload, () => {
+        void chrome.runtime.lastError;
+      });
+    } catch (err) {
+      // Tab bị trình duyệt chặn inject (VD: Chrome Web Store)
+    }
+  });
 }
 
 async function handleStartRecordClick(bStart, bStop, msgEl, sBox, mBox) {
   const code = document.getElementById("rec-proc-code").value.trim();
   const name = document.getElementById("rec-proc-name").value.trim() ||
     `Thủ tục ${code}`;
+  const softwareId = document.getElementById("rec-software-id")?.value.trim() || "danang-motcua";
+  const workingDayLimit = parseInt(document.getElementById("rec-working-days")?.value, 10) || 5;
+  const hasFee = document.getElementById("rec-has-fee")?.checked ?? true;
+  const resultIsDocument = document.getElementById("rec-result-doc")?.checked ?? true;
+  const mainFlow = window.FlowEditor
+    ? window.FlowEditor.getMainFlow()
+    : (hasFee ? [1, 2, 4, 6, 9, 10] : [1, 2, 4, 9, 10]);
+
   if (!code) {
     alert("Vui lòng nhập Mã TTHC trước khi bắt đầu!");
     return;
@@ -189,15 +234,38 @@ async function handleStartRecordClick(bStart, bStop, msgEl, sBox, mBox) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const tabUrl = tab ? tab.url : "";
   chrome.runtime.sendMessage({
-    action: "START_RECORDING", code, name, serviceUrl: tabUrl,
+    action: "START_RECORDING",
+    code,
+    name,
+    softwareId,
+    workingDayLimit,
+    hasFee,
+    resultIsDocument,
+    mainFlow,
+    serviceUrl: tabUrl,
   }, async () => {
     if (tab) {
-      chrome.tabs.sendMessage(tab.id, {
-        action: "START_RECORDING", code, name,
+      await sendStartRecordingToTab(tab, {
+        action: "START_RECORDING",
+        code,
+        name,
+        softwareId,
+        workingDayLimit,
+        hasFee,
+        resultIsDocument,
+        mainFlow,
       });
     }
     activeRecordingSession = {
-      procedureCode: code, procedureName: name, serviceUrl: tabUrl, steps: [],
+      procedureCode: code,
+      procedureName: name,
+      softwareId,
+      workingDayLimit,
+      hasFee,
+      resultIsDocument,
+      mainFlow,
+      serviceUrl: tabUrl,
+      steps: [],
     };
     updateRecordingControlsUI(bStart, bStop, sBox, mBox, msgEl);
   });
@@ -232,9 +300,24 @@ function checkActiveRecordingSession(bStart, bStop, msgEl, sBox, mBox) {
         res.session.procedureCode || "";
       document.getElementById("rec-proc-name").value =
         res.session.procedureName || "";
+      if (res.session.softwareId && document.getElementById("rec-software-id")) {
+        document.getElementById("rec-software-id").value = res.session.softwareId;
+      }
+      if (res.session.workingDayLimit && document.getElementById("rec-working-days")) {
+        document.getElementById("rec-working-days").value = res.session.workingDayLimit;
+      }
+      if (document.getElementById("rec-has-fee") && res.session.hasFee !== undefined) {
+        document.getElementById("rec-has-fee").checked = !!res.session.hasFee;
+      }
+      if (document.getElementById("rec-result-doc") && res.session.resultIsDocument !== undefined) {
+        document.getElementById("rec-result-doc").checked = res.session.resultIsDocument !== false;
+      }
+      if (window.FlowEditor && Array.isArray(res.session.mainFlow)) {
+        window.FlowEditor.setMainFlow(res.session.mainFlow, false);
+      }
       msgEl.innerHTML =
-        `<span style="color:#ef4444;font-size:11.5px;font-weight:600;">` +
-        `🔴 ĐANG GHI NHẬN: Thanh công cụ đang mở trên trang web.</span>`;
+        `<span style="color:#0284c7;font-size:11.5px;font-weight:600;">` +
+        `🟢 ĐANG BẬT: Bấm "🎯 Chấm 1 nút" (hoặc Alt+G) trên trang web.</span>`;
       renderLiveSteps(res.session.steps || []);
     }
   });
@@ -277,6 +360,23 @@ function setupManualStepAdder() {
   };
 }
 
+function saveAndSyncSteps(steps) {
+  if (activeRecordingSession) {
+    activeRecordingSession.steps = steps;
+    chrome.storage.local.set({
+      ETX_766_RECORDING_SESSION: { ...activeRecordingSession, isActive: true },
+    });
+    chrome.tabs.query({ active: true, currentWindow: true }, ([tab]) => {
+      if (tab) {
+        chrome.tabs.sendMessage(tab.id, {
+          action: "SYNC_RECORDED_STEPS", steps,
+        });
+      }
+    });
+  }
+  renderLiveSteps(steps);
+}
+
 function renderLiveSteps(steps) {
   const countEl = document.getElementById("lbl-live-step-count");
   const listEl = document.getElementById("rec-live-step-list");
@@ -288,22 +388,81 @@ function renderLiveSteps(steps) {
       `Chưa có bước nào. Hãy click nút trên web Một cửa hoặc nhập!</span>`;
     return;
   }
-  listEl.innerHTML = steps.map((s) => `
-    <div style="padding:2px 0;color:#334155;">
-      <strong>Bước ${s.order}:</strong> "${s.actionName}" ➔ ` +
-      `<span style="color:#0284c7;font-weight:bold;">Mã ${s.statusCode}</span>
+  listEl.innerHTML = steps.map((s, idx) => `
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0;border-bottom:1px solid #f1f5f9;font-size:11.5px;">
+      <div style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:6px;" title="${s.actionName}">
+        <strong>B${s.order}:</strong> <span style="color:#003366;font-weight:600;">"${s.actionName}"</span> ➔
+        <span style="color:#0284c7;font-weight:bold;">Mã ${s.statusCode}</span>
+      </div>
+      <div style="display:flex;gap:4px;flex-shrink:0;">
+        <button class="btn-step-edit" data-idx="${idx}" title="Đổi tên bước này"
+          style="padding:1px 5px;font-size:10px;background:#e2e8f0;border:1px solid #cbd5e1;border-radius:3px;cursor:pointer;">
+          ✏️ Đổi tên
+        </button>
+        <button class="btn-step-delete" data-idx="${idx}" title="Xóa bước này"
+          style="padding:1px 5px;font-size:10px;background:#fee2e2;color:#ef4444;border:1px solid #fca5a5;border-radius:3px;cursor:pointer;">
+          🗑️
+        </button>
+      </div>
     </div>
   `).join("");
+
+  listEl.querySelectorAll(".btn-step-edit").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const idx = parseInt(btn.dataset.idx, 10);
+      const curr = steps[idx];
+      const newName = prompt(`Nhập tên mới cho Bước ${curr.order}:`, curr.actionName);
+      if (newName !== null && newName.trim()) {
+        curr.actionName = newName.trim();
+        saveAndSyncSteps(steps);
+      }
+    };
+  });
+
+  listEl.querySelectorAll(".btn-step-delete").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const idx = parseInt(btn.dataset.idx, 10);
+      const curr = steps[idx];
+      if (confirm(`Bạn có chắc muốn xóa Bước ${curr.order}: "${curr.actionName}"?`)) {
+        steps.splice(idx, 1);
+        steps.forEach((s, i) => (s.order = i + 1));
+        saveAndSyncSteps(steps);
+      }
+    };
+  });
 }
 
 function buildRecordedWorkflow(code, name, steps) {
   const serviceUrl = (activeRecordingSession &&
     activeRecordingSession.serviceUrl) || "";
+  const softwareId = (activeRecordingSession && activeRecordingSession.softwareId) ||
+    document.getElementById("rec-software-id")?.value.trim() || "danang-motcua";
+  const workingDayLimit = (activeRecordingSession && activeRecordingSession.workingDayLimit) ||
+    parseInt(document.getElementById("rec-working-days")?.value, 10) || 5;
+  const hasFee = (activeRecordingSession && activeRecordingSession.hasFee !== undefined)
+    ? activeRecordingSession.hasFee
+    : (document.getElementById("rec-has-fee")?.checked ?? true);
+  const resultIsDocument = (activeRecordingSession && activeRecordingSession.resultIsDocument !== undefined)
+    ? activeRecordingSession.resultIsDocument
+    : (document.getElementById("rec-result-doc")?.checked ?? true);
+
+  const mainFlow = window.FlowEditor
+    ? window.FlowEditor.getMainFlow()
+    : ((activeRecordingSession && activeRecordingSession.mainFlow) ||
+      (hasFee ? [1, 2, 4, 6, 9, 10] : [1, 2, 4, 9, 10]));
+
   return {
     procedureCode: code,
     procedureName: name,
+    softwareId,
     department: "Bộ phận Một cửa",
-    targetDays: 5,
+    targetDays: workingDayLimit,
+    workingDayLimit,
+    hasFee,
+    resultIsDocument,
+    mainFlow,
     serviceUrl: serviceUrl,
     urlPattern: serviceUrl ? serviceUrl.split("?")[0] : "",
     steps: steps,
@@ -339,6 +498,9 @@ function finishRecordingFromPopup(bStart, bStop, msgEl, sBox, mBox) {
       `<span style="color:#16a34a;font-size:11.5px;font-weight:600;">` +
       `✅ Đã lưu "${code}" (${steps.length} bước) & Tải xuống JSON!</span>`;
     loadWorkflowsList();
+    if (window.SoftwareButtons) {
+      window.SoftwareButtons.refreshSharedButtons();
+    }
   });
 }
 
@@ -353,8 +515,11 @@ function downloadBlob(content, filename) {
 }
 
 function downloadWorkflowJson(workflow) {
-  const jsonStr = JSON.stringify(workflow, null, 2);
-  downloadBlob(jsonStr, `kich-ban-${workflow.procedureCode || "766"}.json`);
+  const payload = typeof convertToStandard766Payload === "function"
+    ? convertToStandard766Payload({ [workflow.procedureCode || "766"]: workflow })
+    : workflow;
+  const jsonStr = JSON.stringify(payload, null, 2);
+  downloadBlob(jsonStr, `kich-ban-766-${workflow.procedureCode || "standard"}.json`);
 }
 
 function bindExportButton(btn) {
@@ -383,7 +548,12 @@ function bindImportInput(input, importMsg) {
             ? `<span style="color:#16a34a;">✅ Đã nhập ` +
               `${res.importedCount} kịch bản!</span>`
             : `<span style="color:#ef4444;">❌ Lỗi: ${res.error}</span>`;
-          if (ok) loadWorkflowsList();
+          if (ok) {
+            loadWorkflowsList();
+            if (window.SoftwareButtons) {
+              window.SoftwareButtons.refreshSharedButtons();
+            }
+          }
         }
       );
     };
@@ -398,6 +568,9 @@ function bindResetButton(btn) {
       chrome.runtime.sendMessage({ action: "RESET_DATA" }, () => {
         loadWorkflowsList();
         loadDashboardStats();
+        if (window.SoftwareButtons) {
+          window.SoftwareButtons.refreshSharedButtons();
+        }
         alert("Đã đặt lại dữ liệu thành công!");
       });
     }
@@ -489,6 +662,15 @@ document.addEventListener("DOMContentLoaded", () => {
   setupExportImport();
   setupPdfWorkflowsLoader();
   loadWorkflowsList();
+  if (window.FlowEditor) {
+    window.FlowEditor.initFlowEditor();
+  }
+  if (window.SoftwareButtons) {
+    window.SoftwareButtons.initSharedButtons();
+  }
+  if (window.ProcedurePicker) {
+    window.ProcedurePicker.initProcedurePicker();
+  }
   if (window.OfficerReport) {
     window.OfficerReport.setupOfficerReport();
   }

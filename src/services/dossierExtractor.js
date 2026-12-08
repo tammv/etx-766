@@ -10,12 +10,24 @@ let learnedDossierColIndex = -1;
 let lastActiveDossier = null;
 
 function initLearnedIndex() {
-  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-    chrome.storage.local.get("ETX_766_DOSSIER_COL_INDEX", (res) => {
-      if (res && typeof res.ETX_766_DOSSIER_COL_INDEX === "number") {
-        learnedDossierColIndex = res.ETX_766_DOSSIER_COL_INDEX;
-      }
-    });
+  try {
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id &&
+        chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get("ETX_766_DOSSIER_COL_INDEX", (res) => {
+        try {
+          if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
+            void chrome.runtime.lastError;
+          }
+          if (res && typeof res.ETX_766_DOSSIER_COL_INDEX === "number") {
+            learnedDossierColIndex = res.ETX_766_DOSSIER_COL_INDEX;
+          }
+        } catch (e) {
+          // Ignored
+        }
+      });
+    }
+  } catch (e) {
+    // Extension context invalidated
   }
 }
 
@@ -140,8 +152,13 @@ function extractDossierCode(element, workflows) {
 
 function saveLearnedColIndex(colIndex) {
   learnedDossierColIndex = colIndex;
-  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-    chrome.storage.local.set({ ETX_766_DOSSIER_COL_INDEX: colIndex });
+  try {
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id &&
+        chrome.storage && chrome.storage.local) {
+      chrome.storage.local.set({ ETX_766_DOSSIER_COL_INDEX: colIndex });
+    }
+  } catch (e) {
+    // Extension context invalidated
   }
 }
 
@@ -149,14 +166,23 @@ function detectDossierFromSelection() {
   const sel = window.getSelection();
   if (!sel || sel.isCollapsed) return null;
   const rawText = sel.toString().trim();
-  if (rawText.length < 5 || rawText.length > 45) return null;
+  if (rawText.length < 2 || rawText.length > 60) return null;
 
   const node = sel.anchorNode;
   const targetEl = node && node.nodeType === 1
     ? node
     : (node ? node.parentElement : null);
-  const cell = targetEl ? targetEl.closest("td, th") : null;
-  const colIndex = cell ? cell.cellIndex : -1;
+  const cell = targetEl
+    ? targetEl.closest("td, th, .ant-table-cell, .el-table__cell, [role='cell'], [role='gridcell']")
+    : null;
+  let colIndex = -1;
+  if (cell) {
+    if (typeof cell.cellIndex === "number" && cell.cellIndex >= 0) {
+      colIndex = cell.cellIndex;
+    } else if (cell.parentElement) {
+      colIndex = Array.from(cell.parentElement.children).indexOf(cell);
+    }
+  }
   const cleanCode = cleanDossierText(rawText) || rawText;
 
   if (colIndex >= 0) {
@@ -166,6 +192,7 @@ function detectDossierFromSelection() {
     code: cleanCode,
     colIndex,
     cellSelector: colIndex >= 0 ? `td:nth-child(${colIndex + 1})` : null,
+    tagName: targetEl ? targetEl.tagName.toLowerCase() : "",
   };
 }
 

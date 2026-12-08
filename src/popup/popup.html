@@ -29,18 +29,88 @@
     <!-- TAB 1 (MẶC ĐỊNH ĐẦU TIÊN): THAO TÁC & CẤU HÌNH -->
     <section id="tab-workflow" class="tab-content active">
       <div class="config-card">
-        <h4 style="margin:0 0 6px;color:#003366;font-size:12.5px;">1. Ghi nhận Thao tác Cán bộ mẫu</h4>
-        <p class="config-desc">
-          Bấm 'Bắt đầu Ghi', sau đó click vào nút/menu trên web Một cửa để hộp thoại gán mã trạng thái 766 xuất hiện.
-        </p>
-        <div class="form-group">
-          <label>Mã thủ tục hành chính:</label>
-          <input type="text" id="rec-proc-code" placeholder="Nhập mã TTHC (VD: 1.013928)" />
+        <h4 style="margin:0 0 8px;color:#003366;font-size:12.5px;">1. Tạo Kịch bản Thủ tục</h4>
+        <div class="proc-picker-box">
+          <div class="proc-picker-header">
+            <span class="proc-picker-title">🔍 Tìm nhanh TTHC cấp Phường (Đà Nẵng)</span>
+            <label class="proc-import-link" title="Nạp danh mục TTHC riêng (CSV hoặc JSON)">
+              + Nạp CSV/JSON
+              <input type="file" id="file-import-catalog" accept=".csv,.json" style="display:none;" />
+            </label>
+          </div>
+          <div class="proc-picker-row">
+            <select id="proc-field-filter" class="proc-field-select">
+              <option value="">Tất cả</option>
+            </select>
+            <div class="proc-search-wrap">
+              <input type="text" id="proc-search-input" placeholder="Gõ mã hoặc tên thủ tục..." autocomplete="off" />
+              <div id="proc-search-results" class="proc-results" style="display:none;"></div>
+            </div>
+          </div>
+          <div id="proc-selected-hint" class="proc-selected-hint" style="display:none;"></div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <div class="form-group" style="flex:1;">
+            <label>Mã thủ tục hành chính:</label>
+            <input type="text" id="rec-proc-code" placeholder="VD: 1.001193" />
+          </div>
+          <div class="form-group" style="width:88px;">
+            <label>Thời hạn (ngày):</label>
+            <input type="number" id="rec-working-days" value="5" min="1" max="60" style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #cbd5e1;border-radius:6px;" />
+          </div>
         </div>
         <div class="form-group">
           <label>Tên thủ tục:</label>
           <input type="text" id="rec-proc-name" placeholder="Nhập tên thủ tục hành chính..." />
         </div>
+        <div class="form-group">
+          <label>Phần mềm / Web DVC (chọn hoặc nhập mới):</label>
+          <input type="text" id="rec-software-id" list="software-id-list" placeholder="Chọn hoặc nhập tên phần mềm..." value="danang-motcua" />
+          <datalist id="software-id-list">
+            <option value="danang-motcua">Một cửa điện tử TP. Đà Nẵng (VNPT iGate)</option>
+            <option value="btp-hotich">Hộ tịch & Một cửa Bộ Tư pháp (AppBTP)</option>
+            <option value="byt-motcua">Hệ thống TTHC tập trung Bộ Y tế</option>
+            <option value="bocongan-dvc">Cổng DVC Bộ Công an (Cư trú / Căn cước)</option>
+            <option value="dkkd-hkd">Đăng ký Hộ kinh doanh (Bộ Tài chính)</option>
+            <option value="datdai-ilis">Đất đai chuyên ngành (iLIS / VBDLIS)</option>
+          </datalist>
+        </div>
+        <div style="display:flex;gap:12px;margin:4px 0 8px;font-size:11.5px;color:#334155;">
+          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+            <input type="checkbox" id="rec-has-fee" checked />
+            <span>Có thu phí/lệ phí</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+            <input type="checkbox" id="rec-result-doc" checked />
+            <span>Trả văn bản ký số</span>
+          </label>
+        </div>
+        <div class="flow-editor-box">
+          <div class="flow-editor-header">
+            <label class="flow-editor-label" style="margin:0;">🔀 Luồng chính:</label>
+            <button type="button" id="btn-toggle-flow-custom" class="flow-toggle-link">✏️ Tùy chỉnh thứ tự</button>
+          </div>
+          <select id="flow-preset-select" class="flow-preset-select"></select>
+          <div id="flow-advanced-panel" style="display:none;margin-top:6px;">
+            <div id="flow-chips-container" class="flow-chips-wrap"></div>
+            <div class="flow-add-row">
+              <select id="flow-add-code" class="flow-add-select">
+                <option value="6">Mã 6 - Thu phí/NVTC</option>
+                <option value="4">Mã 4 - Đang xử lý</option>
+                <option value="5">Mã 5 - Yêu cầu bổ sung</option>
+                <option value="2">Mã 2 - Tiếp nhận</option>
+                <option value="9">Mã 9 - Đã xử lý xong</option>
+                <option value="10">Mã 10 - Trả kết quả</option>
+                <option value="1">Mã 1 - Mới đăng ký</option>
+                <option value="3">Mã 3 - Không tiếp nhận</option>
+                <option value="7">Mã 7 - Rút hồ sơ</option>
+                <option value="8">Mã 8 - Từ chối xử lý</option>
+              </select>
+              <button type="button" id="btn-flow-add-code" class="btn btn-secondary flow-add-btn">+ Thêm</button>
+            </div>
+          </div>
+        </div>
+        <div id="shared-buttons-box" class="shared-btn-box"></div>
         <div class="recorder-actions">
           <button id="btn-start-record" class="btn btn-record">🔴 Bắt đầu Ghi thao tác</button>
           <button id="btn-stop-record" class="btn btn-success" style="display:none;width:100%;">
@@ -250,7 +320,11 @@
     </section>
   </div>
   <script src="../utils/constants.js"></script>
+  <script src="../utils/danangWardProcedures.js"></script>
   <script src="../services/scoreDiagnostics.js"></script>
+  <script src="flowEditor.js"></script>
+  <script src="softwareButtons.js"></script>
+  <script src="procedurePicker.js"></script>
   <script src="officerReport.js"></script>
   <script src="popup.js"></script>
 </body>

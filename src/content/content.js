@@ -30,13 +30,35 @@ function isMatchingServicePage(workflows) {
     }
   }
 
-  const isGov = /motcua|dvc|hccd|bkhcn|dichvucong/i.test(host);
-  const isDossierRoute = /danh-sach|ho-so|tiep-nhan|tra-ket-qua/i.test(path);
+  const isGov = /motcua|dvc|hccd|bkhcn|dichvucong|moj\.gov\.vn/i.test(host);
+  const isDossierRoute =
+    /danh-sach|ho-so|tiep-nhan|tra-ket-qua|motcua|application|thu-ly|thu-phi/i
+      .test(path);
   return isGov && isDossierRoute;
 }
 
+function safeSendRuntimeMessage(payload, cb) {
+  try {
+    if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.id) {
+      return;
+    }
+    chrome.runtime.sendMessage(payload, (res) => {
+      try {
+        if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
+          void chrome.runtime.lastError;
+        }
+        if (cb) cb(res);
+      } catch (e) {
+        // Extension context invalidated
+      }
+    });
+  } catch (e) {
+    // Extension context invalidated
+  }
+}
+
 async function initializeData() {
-  chrome.runtime.sendMessage({ action: "GET_WORKFLOWS" }, (response) => {
+  safeSendRuntimeMessage({ action: "GET_WORKFLOWS" }, (response) => {
     if (response && response.workflows) {
       currentWorkflows = response.workflows;
       evaluateAndActivateService();
@@ -67,8 +89,34 @@ function evaluateAndActivateService() {
   }
 }
 
+let kpiRefreshTimer = null;
+
+function isDossierDetailScreen() {
+  const txt = (document.body.innerText || "").toLowerCase();
+  return txt.includes("thành phần hồ sơ") || txt.includes("kết quả xử lý") ||
+    txt.includes("kiểm tra danh tính số") || txt.includes("thông tin thanh toán") ||
+    txt.includes("thông tin hồ sơ chứng thực") ||
+    txt.includes("thông tin chuyển xử lý");
+}
+
+function refreshKpiMiniChecklist() {
+  if (!isServicePageActive || window !== window.top) return;
+  if (!window.PreflightValidator || !window.UIOverlay ||
+      !window.UIOverlay.showKpiMiniChecklist) {
+    return;
+  }
+  if (!isDossierDetailScreen()) return;
+  const kpi = window.PreflightValidator.getThreeKpiChecklistStatus();
+  window.UIOverlay.showKpiMiniChecklist(kpi);
+}
+
+function scheduleKpiRefresh() {
+  if (kpiRefreshTimer) clearTimeout(kpiRefreshTimer);
+  kpiRefreshTimer = setTimeout(refreshKpiMiniChecklist, 400);
+}
+
 function activateServiceMonitoring() {
-  chrome.runtime.sendMessage({ action: "GET_STATS" }, (response) => {
+  safeSendRuntimeMessage({ action: "GET_STATS" }, (response) => {
     if (response && response.scoreResult && window.UIOverlay) {
       window.UIOverlay.showFloatingHud(response.scoreResult);
     }
@@ -76,6 +124,7 @@ function activateServiceMonitoring() {
   cleanupRowGuideButtons();
   observePageTables();
   scanAllTableRows();
+  scheduleKpiRefresh();
 }
 
 function deactivateServiceMonitoring() {
@@ -119,6 +168,73 @@ function processTableRow(row) {
   const procedureCode = match ? match[0] : null;
 
   checkCutoffTimeInRow(row, rowText, dossierId);
+  checkDueTodayInRow(row, rowText, dossierId);
+}
+
+function findCellByHeaderOrLabel(row, pattern) {
+  const cells = Array.from(row.cells || []);
+  for (let i = 0; i < cells.length - 1; i++) {
+    const cell = cells[i];
+    const txt = (cell.innerText || "").trim();
+    const isLabelCell = cell.tagName === "TH" ||
+      cell.classList.contains("title") ||
+      (txt.length <= 35 && pattern.test(txt));
+    if (isLabelCell && pattern.test(txt)) {
+      const valCell = cells[i + 1];
+      if (valCell && !pattern.test((valCell.innerText || "").trim())) {
+        return valCell;
+      }
+    }
+  }
+  const table = row.closest("table");
+  if (!table) return null;
+  const headerRow = table.querySelector("thead tr");
+  if (!headerRow) return null;
+  const headers = Array.from(headerRow.querySelectorAll("th, td"));
+  const colIdx = headers.findIndex((h) => pattern.test((h.innerText || "").trim()));
+  if (colIdx >= 0 && cells[colIdx]) {
+    return cells[colIdx];
+  }
+  return null;
+}
+
+function checkDueTodayInRow(row, text, dossierId) {
+  if (row.querySelector(".etx766-due-today-tag")) return;
+  const dueCell = findCellByHeaderOrLabel(
+    row,
+    /ngày hẹn trả|hạn trả|hạn giải quyết|hạn xử lý/i
+  );
+  if (!dueCell) return;
+
+  const now = new Date();
+  const dStr = String(now.getDate()).padStart(2, "0");
+  const mStr = String(now.getMonth() + 1).padStart(2, "0");
+  const yStr = String(now.getFullYear());
+  const todayPattern = `${dStr}/${mStr}/${yStr}`;
+  const cellText = (dueCell.innerText || "").trim();
+
+  if (cellText.includes(todayPattern)) {
+    const tag = document.createElement("span");
+    tag.className = "etx766-due-today-tag";
+    tag.innerText = "⏳ Hạn trả: HÔM NAY";
+    tag.style = "background:#fef3c7;color:#b45309;border:1px solid #fcd34d;" +
+      "padding:2px 6px;border-radius:4px;font-size:11px;font-weight:700;" +
+      "margin-left:6px;display:inline-block;";
+    tag.title = "Luật 766 R4a: Hồ sơ đến hạn hôm nay, cần hoàn thành và " +
+      "chuyển Mã 9 trước 17h00 để không bị tính quá hạn!";
+    dueCell.appendChild(tag);
+
+    if (dossierId) {
+      safeSendRuntimeMessage({
+        action: "REGISTER_WARNING_DOSSIER",
+        data: {
+          id: dossierId,
+          reason: "Hẹn trả hôm nay (cần chuyển Mã 9)",
+          cutoffAfter15: false,
+        },
+      });
+    }
+  }
 }
 
 function bindRowHoverAndClick(row) {
@@ -135,7 +251,14 @@ function bindRowHoverAndClick(row) {
 
 function checkCutoffTimeInRow(row, text, dossierId) {
   if (row.querySelector(".etx766-cutoff-tag")) return;
-  const timeMatch = text.match(/(\d{2}):(\d{2}):(\d{2})/);
+  const submitCell = findCellByHeaderOrLabel(
+    row,
+    /ngày nộp|ngày tiếp nhận|ngày nhận|thời gian nộp/i
+  );
+  if (!submitCell) return;
+
+  const cellText = (submitCell.innerText || "").trim();
+  const timeMatch = cellText.match(/(\d{2}):(\d{2})(?::(\d{2}))?/);
   if (!timeMatch) return;
   const hour = parseInt(timeMatch[1], 10);
   if (hour < 15) return;
@@ -144,12 +267,10 @@ function checkCutoffTimeInRow(row, text, dossierId) {
   tag.className = "etx766-cutoff-tag";
   tag.innerText = "⏰ Nộp sau 15h00 (D0 = Ngày sau)";
   tag.title = "Quy định 766: Hồ sơ nộp sau 15h00 tính hạn ngày kế tiếp";
-  const targetCell = row.querySelector("td:nth-child(5)") ||
-    row.cells[row.cells.length - 2];
-  if (targetCell) targetCell.appendChild(tag);
+  submitCell.appendChild(tag);
 
   if (dossierId) {
-    chrome.runtime.sendMessage({
+    safeSendRuntimeMessage({
       action: "REGISTER_WARNING_DOSSIER",
       data: {
         id: dossierId,
@@ -167,22 +288,22 @@ function cleanupRowGuideButtons() {
   elements.forEach((el) => el.remove());
 }
 
-function handleActionSuccess(actionText, dossierId) {
+function handleActionSuccess(actionText, dossierId, statusCode) {
   const lower = actionText.toLowerCase();
   let eventType = null;
-  if (lower.includes("tiếp nhận")) {
+  if (statusCode === 2 || lower.includes("tiếp nhận")) {
     eventType = {
       type: "RECEIVE_SUCCESS",
       isDigitized: true,
       isOnline: true,
       dossierId: dossierId || null,
     };
-  } else if (lower.includes("thanh toán")) {
+  } else if (statusCode === 6 || lower.includes("thanh toán")) {
     eventType = {
       type: "PAYMENT_SUCCESS",
       dossierId: dossierId || null,
     };
-  } else if (lower.includes("trả kết quả") || lower.includes("kết thúc")) {
+  } else if (statusCode === 9 || statusCode === 10 || lower.includes("trả kết quả") || lower.includes("kết thúc")) {
     eventType = {
       type: "COMPLETE_SUCCESS",
       isOnTime: true,
@@ -194,7 +315,7 @@ function handleActionSuccess(actionText, dossierId) {
 
 function dispatchLoggedEvent(eventType) {
   if (!eventType) return;
-  chrome.runtime.sendMessage(
+  safeSendRuntimeMessage(
     { action: "LOG_EVENT", data: eventType },
     (res) => {
       if (res && res.scoreResult && window.UIOverlay) {
@@ -245,7 +366,7 @@ function openProcedureGuide(code) {
 }
 window.openProcedureGuide = openProcedureGuide;
 
-function matchActionToStatusCode(text) {
+function matchActionToStatusCode(text, targetEl) {
   const lower = text.toLowerCase();
   for (const wf of Object.values(currentWorkflows)) {
     if (wf.steps) {
@@ -255,6 +376,16 @@ function matchActionToStatusCode(text) {
         }
         if (step.actionName && lower.includes(step.actionName.toLowerCase())) {
           return step.statusCode;
+        }
+        if (targetEl && step.selector &&
+            !step.selector.includes(":has-text") && !step.selector.includes(":contains")) {
+          try {
+            if (targetEl.matches(step.selector)) {
+              return step.statusCode;
+            }
+          } catch (e) {
+            // Invalid CSS selector ignored
+          }
         }
       }
     }
@@ -276,13 +407,13 @@ function findClickedActionElement(raw) {
 
 function handleInterceptedAction(event, target, text, code) {
   const allowed = window.PreflightValidator.interceptActionClick(
-    event, text, code
+    event, text, code, target
   );
   if (allowed) {
     const dossierId = window.DossierExtractor
       ? window.DossierExtractor.extractDossierCode(target, currentWorkflows)
       : "";
-    handleActionSuccess(text, dossierId);
+    handleActionSuccess(text, dossierId, code);
     const hsLabel = dossierId ? ` [Mã HS: ${dossierId}]` : "";
     window.UIOverlay.showNotificationToast(
       `🛡️ Trợ lý 766: Nhận diện "${text.slice(0, 18)}"${hsLabel} ➔ Mã ${code}`
@@ -291,6 +422,8 @@ function handleInterceptedAction(event, target, text, code) {
 }
 
 function setupGlobalActionInterception() {
+  if (window.__ETX766_ACTION_INTERCEPT_BOUND__) return;
+  window.__ETX766_ACTION_INTERCEPT_BOUND__ = true;
   document.addEventListener("click", (event) => {
     if (!isServicePageActive) return;
     if (window.WorkflowRecorder && window.WorkflowRecorder.isRecording()) {
@@ -299,13 +432,20 @@ function setupGlobalActionInterception() {
     const path = event.composedPath ? event.composedPath() : [];
     if (path.some((n) => n.id === "etx766-shadow-host")) return;
 
-    const target = findClickedActionElement(event.target);
+    const rawTarget = (path && path[0]) || event.target;
+    const target = findClickedActionElement(rawTarget);
     const text = (target.innerText || target.textContent ||
       target.getAttribute("title") || target.getAttribute("aria-label") || "")
       .trim();
     if (!text || text.length < 2) return;
 
-    const code = matchActionToStatusCode(text);
+    if (window.PreflightValidator &&
+        window.PreflightValidator.recordPositiveActionClick) {
+      window.PreflightValidator.recordPositiveActionClick(text);
+      scheduleKpiRefresh();
+    }
+
+    const code = matchActionToStatusCode(text, target);
     if (code) {
       handleInterceptedAction(event, target, text, code);
     }
@@ -335,6 +475,7 @@ function observePageTables() {
   tableObserver = new MutationObserver(() => {
     if (!isServicePageActive) return;
     scanAllTableRows();
+    scheduleKpiRefresh();
   });
   tableObserver.observe(document.body, { childList: true, subtree: true });
 }
@@ -356,11 +497,16 @@ function setupSelectionLearningListener() {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.action === "START_RECORDING") {
-    window.WorkflowRecorder.startRecording(msg.code, msg.name);
+    window.WorkflowRecorder.startRecording(msg.code, msg.name, msg);
     sendResponse({ success: true });
   } else if (msg.action === "STOP_RECORDING") {
     const res = window.WorkflowRecorder.stopRecording();
     sendResponse({ success: true, result: res });
+  } else if (msg.action === "SYNC_RECORDED_STEPS") {
+    if (window.WorkflowRecorder && window.WorkflowRecorder.setRecordedSteps) {
+      window.WorkflowRecorder.setRecordedSteps(msg.steps);
+    }
+    sendResponse({ success: true });
   }
 });
 

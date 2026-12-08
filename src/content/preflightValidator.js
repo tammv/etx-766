@@ -1,72 +1,442 @@
-// Pre-flight Validator - Validates 10-state conditions before submitting
+// Pre-flight Validator - 3 core 766 KPIs:
+// 1. Tra cuu du lieu dung chung (Danh tinh so / CSDL dan cu / Lay tu kho)
+// 2. Thanh toan truc tuyen (Select/Radio check, phi 0d, quen tao lenh TTTT)
+// 3. So hoa ho so (Scan dau vao, dung o Ket qua xu ly, nut Luu vao kho)
 
-function validateReceptionStep(actionEl) {
-  // Checks if attachments exist before transitioning to Status 2
-  const attachmentRows = document.querySelectorAll(
+let isBypassingValidation = false;
+const SESSION_MUTE_KEY = "ETX766_MUTED_RULES";
+const acknowledgedPerScope = new Set();
+const sessionActionFlags = {
+  identityChecked: false,
+  savedToRepo: false,
+  paymentCreated: false,
+};
+
+function loadMutedRules() {
+  try {
+    const raw = sessionStorage.getItem(SESSION_MUTE_KEY);
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch (e) {
+    return new Set();
+  }
+}
+
+function saveMutedRule(ruleId) {
+  try {
+    const set = loadMutedRules();
+    set.add(ruleId);
+    sessionStorage.setItem(SESSION_MUTE_KEY, JSON.stringify(Array.from(set)));
+  } catch (e) {
+    // Ignored when sessionStorage is restricted
+  }
+}
+
+function getRuleScopeKey(ruleId, targetEl) {
+  const dossierId = window.DossierExtractor &&
+    typeof window.DossierExtractor.extractDossierCode === "function"
+    ? window.DossierExtractor.extractDossierCode(targetEl, {})
+    : "";
+  const pageKey = dossierId || (window.location.pathname + window.location.search);
+  return `${ruleId}::${pageKey}`;
+}
+
+function isRuleAcknowledged(ruleId, targetEl) {
+  if (loadMutedRules().has(ruleId)) return true;
+  return acknowledgedPerScope.has(getRuleScopeKey(ruleId, targetEl));
+}
+
+function wrapProceedWithAck(ruleId, targetEl, proceedFn) {
+  return (opts) => {
+    acknowledgedPerScope.add(getRuleScopeKey(ruleId, targetEl));
+    if (opts && opts.muteForSession) {
+      saveMutedRule(ruleId);
+    }
+    if (typeof proceedFn === "function") proceedFn();
+  };
+}
+
+function recordPositiveActionClick(actionText) {
+  const lower = (actionText || "").toLowerCase();
+  if (lower.includes("danh tính số") || lower.includes("csdlqg") ||
+      lower.includes("tra cứu dân cư") || lower.includes("lấy giấy tờ từ kho") ||
+      lower.includes("khai thác csdl") || lower.includes("lấy dữ liệu")) {
+    sessionActionFlags.identityChecked = true;
+  }
+  if (lower.includes("lưu vào kho") || lower.includes("lưu file vào kết quả")) {
+    sessionActionFlags.savedToRepo = true;
+  }
+  if (lower.includes("thêm yêu cầu thanh toán") ||
+      lower.includes("yêu cầu thanh toán") || lower.includes("thu phí") ||
+      lower.includes("thanh toán bằng mã qr") ||
+      lower.includes("tiếp tục thanh toán")) {
+    sessionActionFlags.paymentCreated = true;
+  }
+}
+
+function executeBypassedClick(el) {
+  if (!el) return;
+  isBypassingValidation = true;
+  try {
+    const anchor = el.closest ? el.closest("a") : null;
+    const elToClick = (anchor && anchor.isConnected) ? anchor : el;
+    if (typeof elToClick.click === "function") {
+      elToClick.click();
+    } else {
+      elToClick.dispatchEvent(new MouseEvent("click", {
+        bubbles: true, cancelable: true, view: window,
+      }));
+    }
+  } catch (err) {
+    // Ignored
+  } finally {
+    setTimeout(() => { isBypassingValidation = false; }, 350);
+  }
+}
+
+function pulseHighlight(el) {
+  if (!el) return;
+  try {
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    const oldOutline = el.style.outline;
+    const oldBoxShadow = el.style.boxShadow;
+    el.style.outline = "3px solid #f59e0b";
+    el.style.boxShadow = "0 0 15px rgba(245, 158, 11, 0.85)";
+    setTimeout(() => {
+      el.style.outline = oldOutline;
+      el.style.boxShadow = oldBoxShadow;
+    }, 4000);
+  } catch (e) {
+    // Ignored
+  }
+}
+
+function findButtonByKeywords(keywords) {
+  const els = Array.from(
+    document.querySelectorAll("button, a, [role='button'], [role='tab']")
+  );
+  return els.find((el) => {
+    if (el.offsetParent === null) return false;
+    const t = (el.innerText || el.textContent || "").toLowerCase().trim();
+    return keywords.some((k) => t.includes(k));
+  }) || null;
+}
+
+// ─── DOM DETECTORS FOR 3 CORE KPIs ───────────────────────────
+
+function detectIdentityLookupState() {
+  const bodyTxt = (document.body.innerText || "").toLowerCase();
+  const hasVerifiedText = bodyTxt.includes("đã xác nhận danh tính") ||
+    bodyTxt.includes("danh tính hợp lệ") ||
+    bodyTxt.includes("đã tra cứu csdl");
+  const btnIdentity = findButtonByKeywords([
+    "kiểm tra danh tính số", "tra cứu csdl", "xác thực danh tính",
+  ]);
+  const btnKho = findButtonByKeywords(["lấy giấy tờ từ kho", "lấy từ kho"]);
+  const done = sessionActionFlags.identityChecked || hasVerifiedText;
+  return { done, btnIdentity, btnKho };
+}
+
+function detectSelectedPaymentMethod() {
+  let selectedCash = false;
+  let selectedOnline = false;
+  let cashControl = null;
+
+  document.querySelectorAll("select").forEach((sel) => {
+    if (sel.offsetParent === null) return;
+    const opt = sel.options[sel.selectedIndex];
+    const txt = ((opt && opt.text) || "").toLowerCase();
+    if (txt.includes("tiền mặt") || txt.includes("trực tiếp")) {
+      selectedCash = true;
+      cashControl = sel;
+    }
+    if (txt.includes("trực tuyến") || txt.includes("online") ||
+        txt.includes("dvcqg") || txt.includes("cổng quốc gia")) {
+      selectedOnline = true;
+    }
+  });
+
+  document.querySelectorAll("input[type='radio']:checked").forEach((rad) => {
+    const lbl = (rad.closest("label")?.innerText ||
+      document.querySelector(`label[for="${rad.id}"]`)?.innerText || "")
+      .toLowerCase();
+    if (lbl.includes("tiền mặt") || lbl.includes("trực tiếp")) {
+      selectedCash = true;
+      cashControl = rad.closest("label") || rad;
+    }
+    if (lbl.includes("trực tuyến") || lbl.includes("online") ||
+        lbl.includes("dvcqg")) {
+      selectedOnline = true;
+    }
+  });
+
+  return { selectedCash, selectedOnline, cashControl };
+}
+
+function detectPaymentStatusState() {
+  const bodyTxt = (document.body.innerText || "").toLowerCase();
+  const method = detectSelectedPaymentMethod();
+  const isPaid = bodyTxt.includes("đã thanh toán") ||
+    bodyTxt.includes("tt cổng quốc gia");
+  const isUnpaid = bodyTxt.includes("chưa thanh toán");
+  const hasFeeUi = bodyTxt.includes("lệ phí") || bodyTxt.includes("thu phí") ||
+    !!findButtonByKeywords(["thêm yêu cầu thanh toán", "lệ phí"]);
+  const done = isPaid || (sessionActionFlags.paymentCreated && !method.selectedCash) ||
+    (method.selectedOnline && !isUnpaid);
+  return { done, isPaid, isUnpaid, hasFeeUi, ...method };
+}
+
+function findResultSectionContainer() {
+  const candidates = Array.from(
+    document.querySelectorAll("h1, h2, h3, h4, h5, div, span, strong, th")
+  );
+  const heading = candidates.find((el) => {
+    if (el.children.length > 2) return false;
+    const t = (el.innerText || "").trim().toLowerCase();
+    return t === "kết quả xử lý" || t === "kết quả giải quyết" ||
+      t === "file kết quả";
+  });
+  if (!heading) return null;
+  return heading.closest(".card, .box, .panel, section, table, .ant-card") ||
+    heading.parentElement?.parentElement || heading.parentElement;
+}
+
+function detectDigitizationState() {
+  const rows = document.querySelectorAll(
     "table tbody tr, .file-item, [class*='tep-dinh-kem']"
   );
-  let hasMissingAttachment = false;
-  if (attachmentRows.length > 0) {
-    attachmentRows.forEach((row) => {
-      const text = row.innerText.toLowerCase();
-      const hasFile = text.includes(".pdf") || text.includes(".doc");
-      if (text.includes("chọn tệp") && !hasFile) {
-        hasMissingAttachment = true;
-      }
-    });
+  let missingInput = false;
+  let hasInputFile = false;
+  rows.forEach((row) => {
+    const t = (row.innerText || "").toLowerCase();
+    const hasFile = t.includes(".pdf") || t.includes(".doc") || t.includes(".png");
+    if (hasFile) hasInputFile = true;
+    if (t.includes("chọn tệp") && !hasFile) missingInput = true;
+  });
+
+  const resultBox = findResultSectionContainer();
+  let hasResultFile = false;
+  if (resultBox) {
+    const rTxt = (resultBox.innerText || "").toLowerCase();
+    hasResultFile = rTxt.includes(".pdf") || rTxt.includes(".doc");
+  } else {
+    const bodyTxt = (document.body.innerText || "").toLowerCase();
+    hasResultFile = bodyTxt.includes("-kq.pdf") || bodyTxt.includes("kết quả ký số");
   }
 
-  if (hasMissingAttachment) {
-    window.UIOverlay.showPreflightBlockModal(
-      "Tiền kiểm Mã 2: Thiếu tệp số hóa đầu vào",
-      "Phát hiện thành phần giấy tờ chưa scan đính kèm tệp! " +
-        "Cổng DVCQG/C12 sẽ trừ điểm Chỉ số 13 (Số hóa).",
+  const repoCheckbox = document.querySelector(
+    "input[type='checkbox'][id*='kho'], input[type='checkbox'][name*='kho']"
+  );
+  const repoBtn = findButtonByKeywords(["lưu vào kho"]);
+  const repoDone = sessionActionFlags.savedToRepo ||
+    (repoCheckbox ? repoCheckbox.checked : !repoBtn);
+
+  return {
+    missingInput,
+    hasInputFile,
+    hasResultFile,
+    repoDone,
+    repoCheckbox,
+    repoBtn,
+    resultBox,
+  };
+}
+
+function getThreeKpiChecklistStatus() {
+  const idState = detectIdentityLookupState();
+  const payState = detectPaymentStatusState();
+  const digState = detectDigitizationState();
+
+  const digDone = !digState.missingInput && digState.hasResultFile && digState.repoDone;
+  const digNote = digState.missingInput
+    ? "Thiếu scan đầu vào"
+    : (!digState.hasResultFile
+      ? "Chưa gắn PDF kết quả"
+      : (!digState.repoDone ? "Chưa bấm Lưu vào kho" : "Đủ file & Lưu kho"));
+
+  const payDone = !payState.hasFeeUi || payState.done;
+  const payNote = !payState.hasFeeUi
+    ? "Không phát sinh phí"
+    : (payState.selectedCash
+      ? "Đang chọn Tiền mặt!"
+      : (payState.isPaid
+        ? "Đã thanh toán online"
+        : (payState.isUnpaid ? "Chưa thanh toán" : "Kiểm tra tab Lệ phí")));
+
+  return {
+    identity: {
+      ok: idState.done,
+      label: "1. Tra cứu dữ liệu",
+      note: idState.done ? "Đã xác nhận danh tính / Kho" : "Chưa bấm Kiểm tra danh tính số",
+    },
+    payment: {
+      ok: payDone,
+      label: "2. Thanh toán online",
+      note: payNote,
+    },
+    digitization: {
+      ok: digDone,
+      label: "3. Số hóa hồ sơ",
+      note: digNote,
+    },
+  };
+}
+
+// ─── STEP VALIDATORS ─────────────────────────────────────────
+
+function validateReceptionStep(actionEl, proceedFn) {
+  const idState = detectIdentityLookupState();
+  if (!idState.done && idState.btnIdentity &&
+      !isRuleAcknowledged("R1_IDENTITY", actionEl)) {
+    pulseHighlight(idState.btnIdentity);
+    window.UIOverlay.showPreflightRemindModal(
+      "🪪 CHỈ SỐ 1: CHƯA TRA CỨU DỮ LIỆU / DANH TÍNH SỐ",
+      "Chưa bấm 'Kiểm tra danh tính số' (CSDLQG về dân cư)! Bỏ qua bước này sẽ mất 2–4 điểm Tra cứu & Tái sử dụng dữ liệu.",
       [
-        "Hồ sơ ở Mã 2 bắt buộc phải có TepDinhKemId NOT NULL.",
-        "Vui lòng scan và đính kèm đầy đủ giấy tờ trước khi bấm Tiếp nhận.",
-      ]
+        "Bấm nút 'Kiểm tra danh tính số' (đang được viền vàng trên màn hình) để khai thác CSDLQG về dân cư.",
+        "Nếu công dân đã có giấy tờ trong kho, bấm thêm 'Lấy giấy tờ từ kho'.",
+        "Nếu hệ thống CSDL dân cư đang bảo trì, bạn có thể bấm 'Vẫn tiếp tục'.",
+      ],
+      wrapProceedWithAck("R1_IDENTITY", actionEl, proceedFn)
+    );
+    return false;
+  }
+
+  const digState = detectDigitizationState();
+  if (digState.missingInput && !isRuleAcknowledged("R2_SCAN", actionEl)) {
+    window.UIOverlay.showPreflightRemindModal(
+      "📁 CHỈ SỐ 3: THIẾU TỆP SỐ HÓA ĐẦU VÀO (MÃ 2)",
+      "Phát hiện thành phần giấy tờ chưa đính kèm file scan! Cổng DVCQG sẽ trừ điểm Số hóa hồ sơ.",
+      [
+        "Hồ sơ ở Mã 2 cần đính kèm đủ tệp scan thành phần hồ sơ.",
+        "Tải tệp PDF/ảnh hoặc lấy từ kho dữ liệu trước khi bấm Tiếp nhận.",
+      ],
+      wrapProceedWithAck("R2_SCAN", actionEl, proceedFn)
+    );
+    return false;
+  }
+
+  if (!idState.done && idState.btnKho &&
+      !isRuleAcknowledged("R1A_REPO", actionEl)) {
+    pulseHighlight(idState.btnKho);
+    window.UIOverlay.showPreflightRemindModal(
+      "🏛️ CHỈ SỐ 1: GỢI Ý LẤY GIẤY TỜ TỪ KHO DỮ LIỆU",
+      "Hồ sơ chưa khai thác từ Kho dữ liệu cá nhân công dân. Hãy kiểm tra nút 'Lấy giấy tờ từ kho' để cộng điểm tái sử dụng.",
+      [
+        "Bấm nút 'Lấy giấy tờ từ kho' (đang viền vàng) nếu công dân đã có hồ sơ số hóa.",
+        "Nếu công dân nộp lần đầu chưa có kho, bấm 'Vẫn tiếp tục'.",
+      ],
+      wrapProceedWithAck("R1A_REPO", actionEl, proceedFn)
     );
     return false;
   }
   return true;
 }
 
-function validateSupplementStep(actionEl) {
-  // Checks if dossier has already been supplemented once (Status 5 trap)
-  const pageText = document.body.innerText.toLowerCase();
+function validatePaymentStep(actionEl, proceedFn) {
+  const feeInputs = document.querySelectorAll(
+    "input[name*='phi'], input[id*='phi'], input[class*='fee'], " +
+    "input[name*='price'], input[id*='price']"
+  );
+  let emptyFeeInput = null;
+  feeInputs.forEach((inp) => {
+    if (inp.offsetParent !== null && inp.value.trim() === "") {
+      emptyFeeInput = inp;
+    }
+  });
+  if (emptyFeeInput && !isRuleAcknowledged("R2A_FEE_EMPTY", actionEl)) {
+    pulseHighlight(emptyFeeInput);
+    window.UIOverlay.showPreflightRemindModal(
+      "💰 CHỈ SỐ 2: Ô PHÍ/LỆ PHÍ ĐANG ĐỂ TRỐNG",
+      "Quy định 766: Hồ sơ thuộc thủ tục có phí nếu được miễn BẮT BUỘC nhập số 0, không để trống!",
+      [
+        "Nhập đúng số tiền phí hoặc nhập 0 nếu thuộc diện miễn giảm.",
+        "Để trống sẽ khiến hệ thống tính là chưa khai báo nghĩa vụ tài chính.",
+      ],
+      wrapProceedWithAck("R2A_FEE_EMPTY", actionEl, proceedFn)
+    );
+    return false;
+  }
+
+  const payState = detectPaymentStatusState();
+  if (payState.selectedCash && !isRuleAcknowledged("R2B_CASH", actionEl)) {
+    if (payState.cashControl) pulseHighlight(payState.cashControl);
+    window.UIOverlay.showPreflightRemindModal(
+      "💳 CHỈ SỐ 2: ĐANG CHỌN THANH TOÁN TIỀN MẶT / TRỰC TIẾP",
+      "Hồ sơ đang chọn 'Tiền mặt/Trực tiếp' thay vì 'Thanh toán trực tuyến qua Cổng DVCQG' — sẽ bị 0 điểm Thanh toán trực tuyến (mất tới 10đ)!",
+      [
+        "Đổi ô hình thức thanh toán (đang viền vàng) sang 'Thanh toán trực tuyến / Cổng DVCQG'.",
+        "Chỉ bấm 'Vẫn tiếp tục' nếu công dân thuộc trường hợp bất khả kháng không thể thanh toán online.",
+      ],
+      wrapProceedWithAck("R2B_CASH", actionEl, proceedFn)
+    );
+    return false;
+  }
+  return true;
+}
+
+function validateCompletionStep(actionEl, proceedFn) {
+  const payState = detectPaymentStatusState();
+  if (payState.hasFeeUi && (payState.isUnpaid || payState.selectedCash) &&
+      !isRuleAcknowledged("R2C_UNPAID", actionEl)) {
+    const tabFee = findButtonByKeywords(["thêm yêu cầu thanh toán", "lệ phí"]);
+    if (tabFee) pulseHighlight(tabFee);
+    window.UIOverlay.showPreflightRemindModal(
+      "💳 CHỈ SỐ 2: HỒ SƠ CÓ PHÍ CHƯA THANH TOÁN TRỰC TUYẾN",
+      "Phát hiện hồ sơ vẫn ở trạng thái 'Chưa thanh toán' hoặc chọn tiền mặt! Cần kiểm tra tab Lệ phí / đối soát gạch nợ trước khi trả kết quả.",
+      [
+        "Mở tab 'Lệ phí' hoặc nút '+ Thêm yêu cầu thanh toán' để tạo lệnh TTTT qua Cổng DVCQG.",
+        "Nếu công dân đã chuyển khoản, kiểm tra đối soát gạch nợ trước khi kết thúc hồ sơ.",
+      ],
+      wrapProceedWithAck("R2C_UNPAID", actionEl, proceedFn)
+    );
+    return false;
+  }
+
+  const digState = detectDigitizationState();
+  if (!digState.hasResultFile && !isRuleAcknowledged("R3_SIGNED", actionEl)) {
+    if (digState.resultBox) pulseHighlight(digState.resultBox);
+    window.UIOverlay.showPreflightRemindModal(
+      "📄 CHỈ SỐ 3: CHƯA GẮN FILE PDF KẾT QUẢ XỬ LÝ (MẤT 6–10 ĐIỂM)",
+      "Ô 'Kết quả xử lý' hiện chưa có tệp PDF kết quả ký số! Bạn sẽ mất điểm Cấp kết quả điện tử (6đ) và Số hóa hồ sơ (4đ).",
+      [
+        "Tải file PDF kết quả đã ký số Lãnh đạo vào đúng ô 'Kết quả xử lý' (đang viền vàng).",
+        "Lưu ý: File scan ở tab Thành phần hồ sơ KHÔNG được tính là file kết quả.",
+      ],
+      wrapProceedWithAck("R3_SIGNED", actionEl, proceedFn)
+    );
+    return false;
+  }
+
+  if (!digState.repoDone && !isRuleAcknowledged("R1B_SAVE_REPO", actionEl)) {
+    pulseHighlight(digState.repoCheckbox || digState.repoBtn);
+    window.UIOverlay.showPreflightRemindModal(
+      "🏛️ CHỈ SỐ 3: CHƯA BẤM 'LƯU VÀO KHO' DỮ LIỆU CÔNG DÂN",
+      "Chưa thực hiện 'Lưu vào kho' để đồng bộ kết quả về Kho dữ liệu cá nhân trên Cổng DVCQG (4 điểm).",
+      [
+        "Hãy bấm nút / tích ô 'Lưu vào kho' (đang viền vàng) trước khi xác nhận hoàn thành.",
+      ],
+      wrapProceedWithAck("R1B_SAVE_REPO", actionEl, proceedFn)
+    );
+    return false;
+  }
+  return true;
+}
+
+function validateSupplementStep(actionEl, proceedFn) {
+  const pageText = (document.body.innerText || "").toLowerCase();
   const alreadySupp = pageText.includes("yêu cầu bổ sung") ||
-    pageText.includes("bổ sung lần 1");
+    pageText.includes("bổ sung lần 1") ||
+    pageText.includes("lần bổ sung: 1");
 
-  if (alreadySupp) {
-    window.UIOverlay.showPreflightBlockModal(
+  if (alreadySupp && !isRuleAcknowledged("R4B_SUPP_2", actionEl)) {
+    window.UIOverlay.showPreflightRemindModal(
       "🛑 BẪY CHÍ MẠNG: BỔ SUNG LẦN 2 (MÃ 5)",
-      "Hồ sơ này đã có yêu cầu bổ sung trước đó. Bổ sung từ 02 lần " +
-        "trở lên sẽ bị trừ 100% điểm tiến độ Chỉ số 766!",
+      "Hồ sơ đã có yêu cầu bổ sung trước đó. Bổ sung từ 02 lần trở lên sẽ BỊ TRỪ 100% ĐIỂM TIẾN ĐỘ!",
       [
-        "Quy định 766 chỉ cho phép hướng dẫn bổ sung DUY NHẤT 01 LẦN.",
-        "Vui lòng kiểm tra lại giấy tờ hoặc liên hệ công dân trực tiếp.",
-      ]
-    );
-    return false;
-  }
-  return true;
-}
-
-function validateCompletionStep(actionEl) {
-  // Checks if signed PDF result is uploaded before transitioning to Status 10
-  const pageText = document.body.innerText.toLowerCase();
-  const hasSignedResult = pageText.includes("kết quả") &&
-    (pageText.includes(".pdf") || pageText.includes("ký số"));
-
-  if (!hasSignedResult) {
-    window.UIOverlay.showPreflightBlockModal(
-      "Tiền kiểm Mã 10: Thiếu kết quả điện tử ký số",
-      "Chưa phát hiện file PDF Kết quả xử lý có chữ ký số Lãnh đạo! " +
-        "Bạn sẽ mất trắng điểm Chỉ số 12 & 15.",
-      [
-        "Quy chuẩn Mã 10 bắt buộc phải có file kết quả điện tử ký số.",
-        "Đính kèm file kết quả ký số trước khi hoàn thành trả kết quả.",
-      ]
+        "Quy định 766 chỉ cho phép yêu cầu bổ sung DUY NHẤT 01 LẦN.",
+        "Vui lòng rà soát kỹ trước khi tiếp tục.",
+      ],
+      wrapProceedWithAck("R4B_SUPP_2", actionEl, proceedFn)
     );
     return false;
   }
@@ -74,36 +444,47 @@ function validateCompletionStep(actionEl) {
 }
 
 function isNavTabClick(target, text) {
-  if (target && target.closest("[role='tab'], .ant-tabs-tab, .ant-menu-item")) {
+  if (target && target.closest(
+    "[role='tab'], [role='navigation'], nav, aside, " +
+    ".ant-tabs-tab, .ant-menu-item, .sidebar, .side-menu, " +
+    ".left-menu, .el-menu, .nav-item, .menu-item"
+  )) {
     return true;
   }
   const lower = text.toLowerCase().trim();
-  return lower.startsWith("chờ ") || lower.includes("danh sách");
+  return lower.startsWith("chờ ") || lower.startsWith("đã trả") ||
+    lower.startsWith("hồ sơ ") || lower.includes("danh sách") ||
+    lower.includes("tra cứu") || lower.includes("thống kê");
 }
 
-function checkStepValidity(statusCode, norm, target) {
+function checkStepValidity(statusCode, norm, target, proceedFn) {
   const isReception = statusCode === 2 || norm === "tiếp nhận" ||
     norm === "tiếp nhận hồ sơ";
-  if (isReception) {
-    return validateReceptionStep(target);
-  }
+  if (isReception) return validateReceptionStep(target, proceedFn);
   if (statusCode === 5 || norm.includes("bổ sung")) {
-    return validateSupplementStep(target);
+    return validateSupplementStep(target, proceedFn);
   }
-  if (statusCode === 10 || norm.includes("trả kết quả") ||
-      norm.includes("kết thúc")) {
-    return validateCompletionStep(target);
+  if (statusCode === 6 || norm.includes("thu phí") || norm.includes("lệ phí") ||
+      norm.includes("nvtc") || norm.includes("thanh toán")) {
+    return validatePaymentStep(target, proceedFn);
+  }
+  if (statusCode === 9 || statusCode === 10 || norm.includes("trả kết quả") ||
+      norm.includes("kết thúc") || norm.includes("hoàn thành") ||
+      norm.includes("xử lý xong")) {
+    return validateCompletionStep(target, proceedFn);
   }
   return true;
 }
 
-function interceptActionClick(event, actionName, statusCode) {
+function interceptActionClick(event, actionName, statusCode, resolvedTarget) {
+  recordPositiveActionClick(actionName);
+  if (isBypassingValidation) return true;
   const norm = actionName.toLowerCase().trim();
-  const target = event.target;
-  if (isNavTabClick(target, norm)) {
-    return true;
-  }
-  const valid = checkStepValidity(statusCode, norm, target);
+  const target = resolvedTarget || event.target;
+  if (isNavTabClick(target, norm)) return true;
+
+  const proceedFn = () => executeBypassedClick(target);
+  const valid = checkStepValidity(statusCode, norm, target, proceedFn);
   if (!valid) {
     event.preventDefault();
     event.stopPropagation();
@@ -116,7 +497,10 @@ if (typeof window !== "undefined") {
   window.PreflightValidator = {
     validateReceptionStep,
     validateSupplementStep,
+    validatePaymentStep,
     validateCompletionStep,
     interceptActionClick,
+    recordPositiveActionClick,
+    getThreeKpiChecklistStatus,
   };
 }

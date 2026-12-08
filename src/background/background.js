@@ -1,8 +1,41 @@
 // Background service worker for dynamic 766 scoring, recording, export/import
+try {
+  importScripts("../utils/constants.js");
+} catch (e) {
+  // Constants might be loaded in browser environment
+}
 
 const STORAGE_WORKFLOWS = "ETX_766_WORKFLOWS";
 const STORAGE_STATS = "ETX_766_DAILY_STATS";
 const STORAGE_RECORDING_SESSION = "ETX_766_RECORDING_SESSION";
+const STORAGE_SOFTWARE_BUTTONS = "ETX_766_SOFTWARE_BUTTONS";
+
+function mergeButtonPool(existing, incoming) {
+  const byKey = new Map();
+  (existing || []).forEach((s) => {
+    if (!s) return;
+    const key = `${s.statusCode || 2}::${(s.targetText || s.actionName || "").toLowerCase().trim()}`;
+    byKey.set(key, { ...s });
+  });
+  (incoming || []).forEach((s) => {
+    if (!s) return;
+    const key = `${s.statusCode || 2}::${(s.targetText || s.actionName || "").toLowerCase().trim()}`;
+    byKey.set(key, { ...s });
+  });
+  return Array.from(byKey.values()).map((s, idx) => ({ ...s, order: idx + 1 }));
+}
+
+async function syncButtonsFromWorkflows(workflowsMap) {
+  const store = await chrome.storage.local.get(STORAGE_SOFTWARE_BUTTONS);
+  const pools = store[STORAGE_SOFTWARE_BUTTONS] || {};
+  Object.values(workflowsMap || {}).forEach((wf) => {
+    if (!wf || !Array.isArray(wf.steps) || wf.steps.length === 0) return;
+    const swId = (wf.softwareId || "danang-motcua").trim();
+    pools[swId] = mergeButtonPool(pools[swId], wf.steps);
+  });
+  await chrome.storage.local.set({ [STORAGE_SOFTWARE_BUTTONS]: pools });
+  return pools;
+}
 
 function getInitialStats() {
   const todayStr = new Date().toISOString().split("T")[0];
@@ -75,9 +108,13 @@ chrome.runtime.onInstalled.addListener(async () => {
     STORAGE_WORKFLOWS,
     STORAGE_STATS,
   ]);
-  if (!data[STORAGE_WORKFLOWS]) {
-    await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: {} });
-  }
+  const existing = data[STORAGE_WORKFLOWS] || {};
+  const defaults = typeof DEFAULT_WORKFLOWS !== "undefined"
+    ? DEFAULT_WORKFLOWS
+    : {};
+  const merged = { ...defaults, ...existing };
+  await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: merged });
+  await syncButtonsFromWorkflows(merged);
   if (!data[STORAGE_STATS]) {
     await chrome.storage.local.set({ [STORAGE_STATS]: getInitialStats() });
   }
@@ -96,8 +133,22 @@ async function handleSaveWorkflow(workflow, sendResponse) {
     [STORAGE_WORKFLOWS]: current,
     [STORAGE_RECORDING_SESSION]: { isActive: false },
   });
+  await syncButtonsFromWorkflows({ [workflow.procedureCode]: workflow });
   const jsonString = JSON.stringify(workflow, null, 2);
   sendResponse({ success: true, jsonString });
+}
+
+async function handleGetSoftwareButtons(sendResponse) {
+  const data = await chrome.storage.local.get([
+    STORAGE_SOFTWARE_BUTTONS,
+    STORAGE_WORKFLOWS,
+  ]);
+  let pools = data[STORAGE_SOFTWARE_BUTTONS] || {};
+  const workflows = data[STORAGE_WORKFLOWS] || {};
+  if (Object.keys(pools).length === 0 && Object.keys(workflows).length > 0) {
+    pools = await syncButtonsFromWorkflows(workflows);
+  }
+  sendResponse({ success: true, pools });
 }
 
 async function handleStartRecording(msg, sendResponse) {
@@ -106,8 +157,14 @@ async function handleStartRecording(msg, sendResponse) {
   const serviceUrl = (typeof msg === "object" && msg.serviceUrl) || "";
   const session = {
     isActive: true,
+    isPaused: true,
     procedureCode: code,
     procedureName: name,
+    softwareId: (typeof msg === "object" && msg.softwareId) || "danang-motcua",
+    workingDayLimit: (typeof msg === "object" && msg.workingDayLimit) || 5,
+    hasFee: typeof msg === "object" && msg.hasFee !== undefined ? msg.hasFee : true,
+    resultIsDocument: typeof msg === "object" && msg.resultIsDocument !== undefined ? msg.resultIsDocument : true,
+    mainFlow: (typeof msg === "object" && Array.isArray(msg.mainFlow)) ? msg.mainFlow : null,
     serviceUrl: serviceUrl,
     steps: [],
     startedAt: Date.now(),
@@ -158,22 +215,27 @@ async function handleGetRecordingSession(sendResponse) {
 
 async function handleExportWorkflows(sendResponse) {
   const data = await chrome.storage.local.get(STORAGE_WORKFLOWS);
-  const payload = {
-    version: "1.0.0",
-    exportedAt: new Date().toISOString(),
-    workflows: data[STORAGE_WORKFLOWS] || {},
-  };
+  const workflows = data[STORAGE_WORKFLOWS] || {};
+  const payload = typeof convertToStandard766Payload === "function"
+    ? convertToStandard766Payload(workflows)
+    : {
+        version: "766-2026.11-1",
+        exportedAt: new Date().toISOString(),
+        workflows,
+      };
   sendResponse({ success: true, jsonString: JSON.stringify(payload, null, 2) });
 }
 
 async function handleImportWorkflows(jsonString, sendResponse) {
   try {
     const parsed = JSON.parse(jsonString);
-    const workflowsToImport = parsed.workflows ||
-      (parsed.procedureCode ? { [parsed.procedureCode]: parsed } : parsed);
+    const workflowsToImport = typeof parseStandard766Payload === "function"
+      ? parseStandard766Payload(parsed)
+      : (parsed.workflows || (parsed.procedureCode ? { [parsed.procedureCode]: parsed } : parsed));
     const data = await chrome.storage.local.get(STORAGE_WORKFLOWS);
     const merged = { ...(data[STORAGE_WORKFLOWS] || {}), ...workflowsToImport };
     await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: merged });
+    await syncButtonsFromWorkflows(workflowsToImport);
     const count = Object.keys(workflowsToImport).length;
     sendResponse({ success: true, importedCount: count });
   } catch (err) {
@@ -184,6 +246,7 @@ async function handleImportWorkflows(jsonString, sendResponse) {
 async function handleResetData(sendResponse) {
   await chrome.storage.local.set({
     [STORAGE_WORKFLOWS]: {},
+    [STORAGE_SOFTWARE_BUTTONS]: {},
     [STORAGE_STATS]: getInitialStats(),
     [STORAGE_RECORDING_SESSION]: { isActive: false },
   });
@@ -408,6 +471,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     handleGetWorkflows(sendResponse);
     return true;
   }
+  if (message.action === "GET_SOFTWARE_BUTTONS") {
+    handleGetSoftwareButtons(sendResponse);
+    return true;
+  }
   if (message.action === "SAVE_WORKFLOW") {
     handleSaveWorkflow(message.workflow, sendResponse);
     return true;
@@ -430,6 +497,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "STOP_RECORDING") {
     handleStopRecording(sendResponse);
+    return true;
+  }
+  if (message.action === "SET_RECORDING_PAUSED") {
+    chrome.storage.local.get(STORAGE_RECORDING_SESSION, async (data) => {
+      const session = data[STORAGE_RECORDING_SESSION];
+      if (session && session.isActive) {
+        session.isPaused = !!message.isPaused;
+        session.pauseUpdatedAt = message.pauseUpdatedAt || Date.now();
+        session.updatedByFrame = message.updatedByFrame || "";
+        await chrome.storage.local.set({ [STORAGE_RECORDING_SESSION]: session });
+      }
+      sendResponse({ success: true });
+    });
     return true;
   }
   if (message.action === "GET_RECORDING_SESSION") {
