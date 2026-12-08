@@ -23,7 +23,8 @@
     "storage",
     "activeTab",
     "downloads",
-    "scripting"
+    "scripting",
+    "alarms"
   ],
   "host_permissions": [
     "*://*.gov.vn/*",
@@ -46,6 +47,7 @@
         "src/utils/constants.js",
         "src/utils/dateHelper.js",
         "src/services/dossierExtractor.js",
+        "src/services/dossierContext.js",
         "src/content/uiOverlay.js",
         "src/content/recorderModal.js",
         "src/content/workflowRecorder.js",

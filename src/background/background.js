@@ -1,6 +1,6 @@
 // Background service worker for dynamic 766 scoring, recording, export/import
 try {
-  importScripts("../utils/constants.js");
+  importScripts("../utils/constants.js", "dossierEngine.js");
 } catch (e) {
   // Constants might be loaded in browser environment
 }
@@ -9,6 +9,15 @@ const STORAGE_WORKFLOWS = "ETX_766_WORKFLOWS";
 const STORAGE_STATS = "ETX_766_DAILY_STATS";
 const STORAGE_RECORDING_SESSION = "ETX_766_RECORDING_SESSION";
 const STORAGE_SOFTWARE_BUTTONS = "ETX_766_SOFTWARE_BUTTONS";
+const STORAGE_DOSSIER_STATES = "ETX_766_DOSSIER_STATES";
+
+const SOURCE_PRIORITY = {
+  auto_click: 4,
+  auto_list: 3,
+  auto_inferred: 2,
+  manual_officer: 1,
+};
+const TERMINAL_STATUS_CODES = new Set([3, 7, 8, 10]);
 
 function mergeButtonPool(existing, incoming) {
   const byKey = new Map();
@@ -118,7 +127,21 @@ chrome.runtime.onInstalled.addListener(async () => {
   if (!data[STORAGE_STATS]) {
     await chrome.storage.local.set({ [STORAGE_STATS]: getInitialStats() });
   }
+  if (chrome.alarms) {
+    chrome.alarms.create("ETX_766_SYNC_QUEUE", { periodInMinutes: 2 });
+  }
 });
+
+if (typeof chrome !== "undefined" && chrome.alarms && chrome.alarms.onAlarm) {
+  chrome.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm.name !== "ETX_766_SYNC_QUEUE") return;
+    const store = await chrome.storage.local.get("ETX_766_CONFIG");
+    const url = store.ETX_766_CONFIG && store.ETX_766_CONFIG.backendSyncUrl;
+    if (url && typeof flushEventQueue === "function") {
+      await flushEventQueue(url);
+    }
+  });
+}
 
 async function handleGetWorkflows(sendResponse) {
   const data = await chrome.storage.local.get(STORAGE_WORKFLOWS);
@@ -247,6 +270,8 @@ async function handleResetData(sendResponse) {
   await chrome.storage.local.set({
     [STORAGE_WORKFLOWS]: {},
     [STORAGE_SOFTWARE_BUTTONS]: {},
+    [STORAGE_DOSSIER_STATES]: {},
+    [STORAGE_EVENT_QUEUE]: [],
     [STORAGE_STATS]: getInitialStats(),
     [STORAGE_RECORDING_SESSION]: { isActive: false },
   });
@@ -437,33 +462,300 @@ async function handleGetStats(sendResponse) {
   sendResponse({ success: true, stats: rawStats, scoreResult });
 }
 
-async function handleLogEvent(eventData, sendResponse) {
-  const data = await chrome.storage.local.get(STORAGE_STATS);
-  const stats = data[STORAGE_STATS] || getInitialStats();
-  if (eventData.type === "RECEIVE_SUCCESS") {
+function resolveStatusCodeFromEvent(eventData) {
+  if (eventData && Number(eventData.statusCode) > 0) {
+    return Number(eventData.statusCode);
+  }
+  if (!eventData) return 0;
+  if (eventData.type === "RECEIVE_SUCCESS") return 2;
+  if (eventData.type === "PAYMENT_SUCCESS") return 6;
+  if (eventData.type === "COMPLETE_SUCCESS") return 10;
+  return 0;
+}
+
+function canApplyTransition(record, statusCode, source) {
+  if (record.locked && statusCode !== record.currentStatus) {
+    return {
+      allowed: false,
+      reason: `Hồ sơ đã khóa ở trạng thái kết thúc (Mã ${record.currentStatus}).`,
+    };
+  }
+  const existing = record.transitions[statusCode];
+  if (!existing) {
+    return { allowed: true, isUpgradeOnly: false };
+  }
+  const newPrio = SOURCE_PRIORITY[source] || 0;
+  const oldPrio = SOURCE_PRIORITY[existing.source] || 0;
+  if (newPrio > oldPrio) {
+    return { allowed: true, isUpgradeOnly: true };
+  }
+  return {
+    allowed: false,
+    isDuplicate: true,
+    reason: `Mã ${statusCode} đã được ghi nhận (${existing.source}).`,
+  };
+}
+
+function recordStatusOnDossier(dossierStates, payload) {
+  const id = (payload.dossierId || "").trim();
+  const statusCode = Number(payload.statusCode);
+  const source = payload.source || "auto_click";
+  const nowIso = new Date().toISOString();
+  if (!id || !statusCode) {
+    return { applied: false, reason: "Thiếu mã hồ sơ hoặc mã trạng thái." };
+  }
+  const record = dossierStates[id] || {
+    dossierId: id,
+    procedureCode: payload.procedureCode || "",
+    softwareId: payload.softwareId || "btp-hotich",
+    workingDayLimit: Number(payload.workingDayLimit) || 1,
+    currentStatus: 1,
+    currentAssignee: "",
+    statusEnteredAt: nowIso,
+    dueDate: payload.dueDate || null,
+    feeAmount: 0,
+    paymentStatus: "unpaid",
+    digitizedCount: 0,
+    supplementCount: 0,
+    locked: false,
+    completedCounted: false,
+    transitions: {},
+    timeline: [],
+  };
+  const check = canApplyTransition(record, statusCode, source);
+  if (!check.allowed) {
+    return { applied: false, ...check, record, events: [] };
+  }
+  const prevStatus = record.currentStatus;
+  const createdEvents = [];
+  let inferredCode9 = false;
+  if (statusCode === 10 && !record.transitions[9]) {
+    const t9 = payload.inferredApprovalTime || nowIso;
+    record.transitions[9] = {
+      source: "auto_inferred",
+      timestamp: t9,
+      note: "Tự động bù mốc Mã 9 khi trả kết quả",
+    };
+    const evt9 = createDossierEvent({
+      ...payload,
+      dossierCode: id,
+      fromStatus: prevStatus,
+      toStatus: 9,
+      actionLabel: "Đã xử lý xong (Tự bù mốc Mã 9)",
+      source: "auto_inferred",
+      timestamp: t9,
+    });
+    appendTimelineEntry(record, evt9, record.transitions[9].note);
+    createdEvents.push(evt9);
+    inferredCode9 = true;
+  }
+  record.transitions[statusCode] = {
+    source,
+    timestamp: payload.timestamp || nowIso,
+    note: payload.note || "",
+  };
+  syncDossierMetadata(record, payload, statusCode, nowIso);
+  record.currentStatus = statusCode;
+  if (TERMINAL_STATUS_CODES.has(statusCode)) {
+    record.locked = true;
+  }
+  const mainEvt = createDossierEvent({
+    ...payload,
+    dossierCode: id,
+    fromStatus: inferredCode9 ? 9 : prevStatus,
+    toStatus: statusCode,
+    actionLabel: payload.actionLabel || `Chuyển Mã ${statusCode}`,
+    source,
+    timestamp: payload.timestamp || nowIso,
+  });
+  appendTimelineEntry(record, mainEvt, payload.note || "");
+  createdEvents.push(mainEvt);
+  dossierStates[id] = record;
+  return {
+    applied: true,
+    isUpgradeOnly: check.isUpgradeOnly,
+    inferredCode9,
+    record,
+    events: createdEvents,
+  };
+}
+
+function applyStatsForEvent(stats, eventData, statusCode, dossierRecord) {
+  if (eventData.type === "RECEIVE_SUCCESS" || statusCode === 2) {
     stats.totalReceived += 1;
     if (eventData.isDigitized) stats.digitizedReceived += 1;
     if (eventData.isOnline) stats.onlineDossiers += 1;
-  } else if (eventData.type === "PAYMENT_SUCCESS") {
+  } else if (eventData.type === "PAYMENT_SUCCESS" || statusCode === 6) {
     stats.onlinePayments += 1;
-  } else if (eventData.type === "COMPLETE_SUCCESS") {
-    stats.totalCompleted += 1;
-    if (eventData.isOnTime) stats.onTimeCompleted += 1;
-  }
-  if (!stats.recentDossiers) stats.recentDossiers = [];
-  if (eventData.dossierId) {
-    stats.recentDossiers.unshift({
-      id: eventData.dossierId,
-      type: eventData.type,
-      time: new Date().toLocaleTimeString("vi-VN"),
-    });
-    if (stats.recentDossiers.length > 10) {
-      stats.recentDossiers = stats.recentDossiers.slice(0, 10);
+  } else if (statusCode === 9 || statusCode === 10 ||
+      eventData.type === "COMPLETE_SUCCESS") {
+    if (!dossierRecord || !dossierRecord.completedCounted) {
+      stats.totalCompleted += 1;
+      if (eventData.isOnTime !== false) stats.onTimeCompleted += 1;
+      if (dossierRecord) dossierRecord.completedCounted = true;
     }
   }
-  await chrome.storage.local.set({ [STORAGE_STATS]: stats });
+}
+
+function appendRecentDossier(stats, payload, statusCode) {
+  if (!stats.recentDossiers) stats.recentDossiers = [];
+  if (!payload.dossierId) return;
+  stats.recentDossiers.unshift({
+    id: payload.dossierId,
+    type: payload.type || `STATUS_${statusCode}`,
+    statusCode: statusCode || null,
+    source: payload.source || "auto_click",
+    note: payload.note || "",
+    time: new Date().toLocaleTimeString("vi-VN"),
+  });
+  if (stats.recentDossiers.length > 15) {
+    stats.recentDossiers = stats.recentDossiers.slice(0, 15);
+  }
+}
+
+async function enqueueCreatedEvents(events) {
+  if (!Array.isArray(events) || events.length === 0) return;
+  for (const evt of events) {
+    await enqueueDossierEvent(evt);
+  }
+  const store = await chrome.storage.local.get("ETX_766_CONFIG");
+  const syncUrl = store.ETX_766_CONFIG && store.ETX_766_CONFIG.backendSyncUrl;
+  if (syncUrl) {
+    await flushEventQueue(syncUrl);
+  }
+}
+
+async function handleLogEvent(eventData, sendResponse) {
+  const data = await chrome.storage.local.get([
+    STORAGE_STATS,
+    STORAGE_DOSSIER_STATES,
+    STORAGE_OFFICER_INFO,
+  ]);
+  const stats = data[STORAGE_STATS] || getInitialStats();
+  const dossierStates = data[STORAGE_DOSSIER_STATES] || {};
+  const officerInfo = data[STORAGE_OFFICER_INFO] || {};
+  const statusCode = resolveStatusCodeFromEvent(eventData);
+  const source = eventData.source || "auto_click";
+  let stateRes = { applied: true, isUpgradeOnly: false, record: null, events: [] };
+
+  if (eventData.dossierId && statusCode > 0) {
+    stateRes = recordStatusOnDossier(dossierStates, {
+      ...eventData,
+      officerId: officerInfo.name || eventData.officerName || "can-bo-mot-cua",
+      unitId: officerInfo.ward || "UBND phường Ngũ Hành Sơn",
+      statusCode,
+      source,
+    });
+  }
+  if (stateRes.applied && !stateRes.isUpgradeOnly) {
+    applyStatsForEvent(stats, eventData, statusCode, stateRes.record);
+    appendRecentDossier(stats, { ...eventData, source }, statusCode);
+  }
+  await chrome.storage.local.set({
+    [STORAGE_STATS]: stats,
+    [STORAGE_DOSSIER_STATES]: dossierStates,
+  });
+  await enqueueCreatedEvents(stateRes.events);
   const scoreResult = computeScoreBreakdown(stats);
-  sendResponse({ success: true, stats, scoreResult });
+  sendResponse({
+    success: true,
+    applied: stateRes.applied,
+    inferredCode9: !!stateRes.inferredCode9,
+    reason: stateRes.reason || "",
+    stats,
+    scoreResult,
+  });
+}
+
+async function handleManualUpdateStatus(payload, sendResponse) {
+  const id = (payload && payload.dossierId || "").trim();
+  const statusCode = Number(payload && payload.statusCode);
+  const note = (payload && payload.note || "").trim();
+  if (!id || (statusCode !== 9 && statusCode !== 10)) {
+    sendResponse({
+      success: false,
+      message: "Vui lòng nhập Mã hồ sơ và chọn Mã 9 hoặc Mã 10.",
+    });
+    return;
+  }
+  const data = await chrome.storage.local.get([
+    STORAGE_STATS,
+    STORAGE_DOSSIER_STATES,
+    STORAGE_OFFICER_INFO,
+  ]);
+  const stats = data[STORAGE_STATS] || getInitialStats();
+  const dossierStates = data[STORAGE_DOSSIER_STATES] || {};
+  const officerInfo = data[STORAGE_OFFICER_INFO] || {};
+  const res = recordStatusOnDossier(dossierStates, {
+    dossierId: id,
+    statusCode,
+    officerId: officerInfo.name || "can-bo-mot-cua",
+    unitId: officerInfo.ward || "UBND phường Ngũ Hành Sơn",
+    actionLabel: `Cập nhật thủ công Mã ${statusCode}`,
+    source: "manual_officer",
+    note: note || "Cán bộ cập nhật thủ công",
+  });
+  if (!res.applied) {
+    sendResponse({ success: false, message: res.reason });
+    return;
+  }
+  if (!res.isUpgradeOnly) {
+    applyStatsForEvent(
+      stats,
+      { type: "COMPLETE_SUCCESS", isOnTime: true },
+      statusCode,
+      res.record
+    );
+    appendRecentDossier(
+      stats,
+      { dossierId: id, type: "COMPLETE_SUCCESS", source: "manual_officer", note },
+      statusCode
+    );
+  }
+  await chrome.storage.local.set({
+    [STORAGE_STATS]: stats,
+    [STORAGE_DOSSIER_STATES]: dossierStates,
+  });
+  await enqueueCreatedEvents(res.events);
+  const scoreResult = computeScoreBreakdown(stats);
+  const extra = res.inferredCode9 ? " (đã tự bù mốc Mã 9)" : "";
+  sendResponse({
+    success: true,
+    message: `Đã cập nhật ${id} ➔ Mã ${statusCode}${extra}.`,
+    stats,
+    scoreResult,
+    dossierStates,
+  });
+}
+
+async function handleGetDossierStates(sendResponse) {
+  const data = await chrome.storage.local.get([
+    STORAGE_DOSSIER_STATES,
+    STORAGE_EVENT_QUEUE,
+  ]);
+  const raw = data[STORAGE_DOSSIER_STATES] || {};
+  const queue = Array.isArray(data[STORAGE_EVENT_QUEUE])
+    ? data[STORAGE_EVENT_QUEUE]
+    : [];
+  const { dossiers, slaAlerts } = evaluateAllDossierSla(raw);
+  sendResponse({
+    success: true,
+    dossierStates: dossiers,
+    slaAlerts,
+    queueCount: queue.length,
+  });
+}
+
+async function handleFlushEventQueue(syncUrl, sendResponse) {
+  const store = await chrome.storage.local.get("ETX_766_CONFIG");
+  const cfg = store.ETX_766_CONFIG || {};
+  const targetUrl = syncUrl || cfg.backendSyncUrl || "";
+  if (syncUrl) {
+    cfg.backendSyncUrl = syncUrl;
+    await chrome.storage.local.set({ ETX_766_CONFIG: cfg });
+  }
+  const result = await flushEventQueue(targetUrl);
+  sendResponse({ success: !result.error, ...result });
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -534,6 +826,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "LOG_EVENT") {
     handleLogEvent(message.data, sendResponse);
+    return true;
+  }
+  if (message.action === "MANUAL_UPDATE_DOSSIER_STATUS") {
+    handleManualUpdateStatus(message.data, sendResponse);
+    return true;
+  }
+  if (message.action === "GET_DOSSIER_STATES") {
+    handleGetDossierStates(sendResponse);
+    return true;
+  }
+  if (message.action === "FLUSH_EVENT_QUEUE") {
+    handleFlushEventQueue(message.syncUrl, sendResponse);
     return true;
   }
 });

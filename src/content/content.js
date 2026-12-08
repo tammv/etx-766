@@ -3,6 +3,7 @@
 let currentWorkflows = {};
 let isServicePageActive = false;
 let tableObserver = null;
+const syncedCode9Set = new Set();
 
 function isMatchingServicePage(workflows) {
   if (!workflows || Object.keys(workflows).length === 0) {
@@ -149,6 +150,30 @@ function isDossierDataRow(row) {
   return true;
 }
 
+function tryBindPendingReceive(dossierId, rowText) {
+  if (!dossierId || !window.DossierContext) return;
+  const pending = window.DossierContext.consumePendingReceive();
+  if (!pending) return;
+  const dueDate = pending.dueDate ||
+    window.DossierContext.parseVnDateToIso(rowText);
+  dispatchLoggedEvent({
+    type: "RECEIVE_SUCCESS",
+    statusCode: 2,
+    source: "auto_list",
+    isDigitized: (pending.digitizedCount || 0) > 0,
+    isOnline: true,
+    dossierId,
+    ...pending,
+    dueDate,
+    note: "Tự động gắn mã hồ sơ mới sau Lưu & in phiếu hẹn",
+  });
+  if (window.UIOverlay) {
+    window.UIOverlay.showNotificationToast(
+      `🛡️ Trợ lý 766: Đã gắn mã hồ sơ mới ${dossierId} ➔ Mã 2`
+    );
+  }
+}
+
 function processTableRow(row) {
   if (row.dataset.etxProcessed) return;
   if (!isDossierDataRow(row)) return;
@@ -159,16 +184,60 @@ function processTableRow(row) {
     : "";
   if (dossierId) {
     row.dataset.etxDossierId = dossierId;
+    tryBindPendingReceive(dossierId, row.innerText || "");
   }
 
   bindRowHoverAndClick(row);
 
   const rowText = row.innerText;
-  const match = rowText.match(/1\.\d{5,6}/);
-  const procedureCode = match ? match[0] : null;
-
   checkCutoffTimeInRow(row, rowText, dossierId);
   checkDueTodayInRow(row, rowText, dossierId);
+  checkReadyToReturnInRow(row, rowText, dossierId);
+}
+
+function checkReadyToReturnInRow(row, rowText, dossierId) {
+  if (!dossierId || syncedCode9Set.has(dossierId)) return;
+  const statusCell = findCellByHeaderOrLabel(
+    row,
+    /trạng thái|tình trạng|kết quả/i
+  );
+  const checkText = (statusCell ? statusCell.innerText : rowText) || "";
+  const isCode9Text =
+    /đã xử lý xong|chờ trả kết quả|chờ trả kq|đã ký duyệt|đã phê duyệt/i
+      .test(checkText);
+  const isReturnPage = /tra-ket-qua/i.test(window.location.pathname);
+  const isAlreadyReturned = /đã trả kết quả/i.test(checkText);
+  if ((!isCode9Text && !isReturnPage) || isAlreadyReturned) return;
+
+  syncedCode9Set.add(dossierId);
+  safeSendRuntimeMessage(
+    {
+      action: "LOG_EVENT",
+      data: {
+        type: "COMPLETE_SUCCESS",
+        statusCode: 9,
+        source: "auto_list",
+        isOnTime: true,
+        dossierId,
+        note: "Tự động quét danh sách chờ trả kết quả",
+      },
+    },
+    (res) => {
+      if (res && res.scoreResult && window.UIOverlay) {
+        window.UIOverlay.showFloatingHud(res.scoreResult);
+      }
+      if (res && res.applied && statusCell &&
+          !statusCell.querySelector(".etx766-code9-tag")) {
+        const tag = document.createElement("span");
+        tag.className = "etx766-code9-tag";
+        tag.innerText = "✓ Mã 9 (Tự động)";
+        tag.style = "background:#dcfce7;color:#166534;border:1px solid #86efac;" +
+          "padding:1px 5px;border-radius:4px;font-size:10.5px;font-weight:700;" +
+          "margin-left:4px;display:inline-block;";
+        statusCell.appendChild(tag);
+      }
+    }
+  );
 }
 
 function findCellByHeaderOrLabel(row, pattern) {
@@ -288,26 +357,93 @@ function cleanupRowGuideButtons() {
   elements.forEach((el) => el.remove());
 }
 
+function extractApprovalTimestampFromPage() {
+  const txt = document.body ? (document.body.innerText || "") : "";
+  const lines = txt.split(/\r?\n/);
+  const kw = /phê duyệt|ký số|lãnh đạo|đã xử lý xong|hoàn tất/i;
+  for (const line of lines) {
+    if (!kw.test(line)) continue;
+    const m = line.match(
+      /(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?/
+    );
+    if (m) {
+      const iso = `${m[3]}-${m[2]}-${m[1]}T${m[4] || "08"}:${m[5] || "00"}:00`;
+      const d = new Date(iso);
+      if (!Number.isNaN(d.getTime())) return d.toISOString();
+    }
+  }
+  return null;
+}
+
 function handleActionSuccess(actionText, dossierId, statusCode) {
   const lower = actionText.toLowerCase();
+  const ctx = window.DossierContext
+    ? window.DossierContext.extractDossierContext(currentWorkflows)
+    : {};
+  const resolvedId = dossierId ||
+    (window.DossierContext
+      ? window.DossierContext.extractDossierCodeFromPage()
+      : "");
+  const kpiFlags = {
+    digitized: (ctx.digitizedCount || 0) > 0,
+    paymentOnline: ctx.paymentStatus !== "unpaid",
+  };
   let eventType = null;
   if (statusCode === 2 || lower.includes("tiếp nhận")) {
+    if (!resolvedId && window.DossierContext) {
+      window.DossierContext.savePendingReceive({
+        ...ctx,
+        actionLabel: actionText,
+        kpiFlags,
+      });
+    }
     eventType = {
       type: "RECEIVE_SUCCESS",
+      statusCode: 2,
+      source: "auto_click",
       isDigitized: true,
       isOnline: true,
-      dossierId: dossierId || null,
+      dossierId: resolvedId || null,
+      actionLabel: actionText,
+      kpiFlags,
+      ...ctx,
+    };
+  } else if (statusCode === 4 || statusCode === 5) {
+    eventType = {
+      type: statusCode === 5 ? "SUPPLEMENT_REQUEST" : "PROCESSING_TRANSFER",
+      statusCode,
+      source: "auto_click",
+      dossierId: resolvedId || null,
+      actionLabel: actionText,
+      kpiFlags,
+      ...ctx,
     };
   } else if (statusCode === 6 || lower.includes("thanh toán")) {
     eventType = {
       type: "PAYMENT_SUCCESS",
-      dossierId: dossierId || null,
+      statusCode: 6,
+      source: "auto_click",
+      dossierId: resolvedId || null,
+      actionLabel: actionText,
+      kpiFlags: { ...kpiFlags, paymentOnline: true },
+      ...ctx,
+      paymentStatus: ctx.paymentStatus === "paid" ? "paid" : "qr_pending",
     };
-  } else if (statusCode === 9 || statusCode === 10 || lower.includes("trả kết quả") || lower.includes("kết thúc")) {
+  } else if (statusCode === 9 || statusCode === 10 ||
+      lower.includes("trả kết quả") || lower.includes("kết thúc")) {
+    const resolved = statusCode === 9 ? 9 : 10;
     eventType = {
       type: "COMPLETE_SUCCESS",
+      statusCode: resolved,
+      source: "auto_click",
       isOnTime: true,
-      dossierId: dossierId || null,
+      dossierId: resolvedId || null,
+      actionLabel: actionText,
+      kpiFlags,
+      ...ctx,
+      inferredApprovalTime: resolved === 10
+        ? extractApprovalTimestampFromPage()
+        : null,
     };
   }
   dispatchLoggedEvent(eventType);
@@ -320,6 +456,11 @@ function dispatchLoggedEvent(eventType) {
     (res) => {
       if (res && res.scoreResult && window.UIOverlay) {
         window.UIOverlay.showFloatingHud(res.scoreResult);
+      }
+      if (res && res.inferredCode9 && window.UIOverlay) {
+        window.UIOverlay.showNotificationToast(
+          "🛡️ Trợ lý 766: Đã tự bù mốc Mã 9 (Lãnh đạo duyệt) ➔ Chốt Mã 10"
+        );
       }
     }
   );

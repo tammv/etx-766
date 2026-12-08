@@ -654,6 +654,59 @@ function setupPdfWorkflowsLoader() {
   if (btnRefresh) btnRefresh.onclick = loadDashboardStats;
 }
 
+function refreshTrackedDossierList() {
+  const listEl = document.getElementById("tracked-dossier-list");
+  if (!listEl) return;
+  chrome.runtime.sendMessage({ action: "GET_DOSSIER_STATES" }, (res) => {
+    if (!res || !res.dossierStates) return;
+    listEl.innerHTML = Object.values(res.dossierStates)
+      .map((item) => {
+        const lockText = item.locked ? " [Khóa]" : "";
+        return `<option value="${item.dossierId}">` +
+          `Mã ${item.currentStatus}${lockText}</option>`;
+      })
+      .join("");
+  });
+}
+
+function setupManualStatusUpdater() {
+  const btn = document.getElementById("btn-manual-update-status");
+  if (!btn) return;
+  refreshTrackedDossierList();
+  btn.onclick = () => {
+    const idEl = document.getElementById("manual-dossier-id");
+    const statusEl = document.getElementById("manual-dossier-status");
+    const noteEl = document.getElementById("manual-dossier-note");
+    const msgEl = document.getElementById("manual-status-msg");
+    const dossierId = idEl ? idEl.value.trim() : "";
+    const statusCode = statusEl ? parseInt(statusEl.value, 10) : 9;
+    const note = noteEl ? noteEl.value.trim() : "";
+    chrome.runtime.sendMessage(
+      {
+        action: "MANUAL_UPDATE_DOSSIER_STATUS",
+        data: { dossierId, statusCode, note },
+      },
+      (res) => {
+        if (!msgEl) return;
+        const ok = res && res.success;
+        const color = ok ? "#166534" : "#b91c1c";
+        const text = (res && res.message) || "Không thể cập nhật trạng thái.";
+        msgEl.innerHTML =
+          `<span style="color:${color};font-size:11px;font-weight:600;">` +
+          `${ok ? "✅" : "⚠️"} ${text}</span>`;
+        if (ok) {
+          if (noteEl) noteEl.value = "";
+          loadDashboardStats();
+          refreshTrackedDossierList();
+          if (window.DossierTimeline) {
+            window.DossierTimeline.refreshDossierTimelinePanel();
+          }
+        }
+      }
+    );
+  };
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initTabs();
   loadDashboardStats();
@@ -661,6 +714,7 @@ document.addEventListener("DOMContentLoaded", () => {
   setupRecorderControls();
   setupExportImport();
   setupPdfWorkflowsLoader();
+  setupManualStatusUpdater();
   loadWorkflowsList();
   if (window.FlowEditor) {
     window.FlowEditor.initFlowEditor();
@@ -673,5 +727,8 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   if (window.OfficerReport) {
     window.OfficerReport.setupOfficerReport();
+  }
+  if (window.DossierTimeline) {
+    window.DossierTimeline.initDossierTimeline();
   }
 });
