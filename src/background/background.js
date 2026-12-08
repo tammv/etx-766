@@ -140,6 +140,9 @@ if (typeof chrome !== "undefined" && chrome.alarms && chrome.alarms.onAlarm) {
     if (url && typeof flushEventQueue === "function") {
       await flushEventQueue(url);
     }
+    if (typeof pullOfficerOverviewFromBackend === "function") {
+      await pullOfficerOverviewFromBackend();
+    }
   });
 }
 
@@ -771,7 +774,29 @@ async function handleFlushEventQueue(syncUrl, sendResponse) {
     await chrome.storage.local.set({ ETX_766_CONFIG: cfg });
   }
   const result = await flushEventQueue(targetUrl);
-  sendResponse({ success: !result.error, ...result });
+  const pullRes = typeof pullOfficerOverviewFromBackend === "function"
+    ? await pullOfficerOverviewFromBackend(targetUrl)
+    : { pulled: false };
+  sendResponse({
+    success: !result.error && !pullRes.error,
+    ...result,
+    pulled: !!pullRes.pulled,
+    pulledCount: pullRes.dossierCount || 0,
+  });
+}
+
+async function handleSyncFromBackend(syncUrl, sendResponse) {
+  const flushRes = await flushEventQueue(syncUrl);
+  const pullRes = typeof pullOfficerOverviewFromBackend === "function"
+    ? await pullOfficerOverviewFromBackend(syncUrl)
+    : { pulled: false };
+  sendResponse({
+    success: !flushRes.error && !pullRes.error,
+    ...flushRes,
+    pulled: !!pullRes.pulled,
+    pulledCount: pullRes.dossierCount || 0,
+    pullError: pullRes.error || "",
+  });
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -854,6 +879,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "FLUSH_EVENT_QUEUE") {
     handleFlushEventQueue(message.syncUrl, sendResponse);
+    return true;
+  }
+  if (message.action === "SYNC_FROM_BACKEND") {
+    handleSyncFromBackend(message.syncUrl, sendResponse);
     return true;
   }
   if (message.action === "ACTIVATE_DEVICE") {

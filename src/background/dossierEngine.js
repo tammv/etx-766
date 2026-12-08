@@ -3,7 +3,7 @@
 const STORAGE_EVENT_QUEUE = "ETX_766_EVENT_QUEUE";
 const STORAGE_OFFICER_INFO = "ETX_766_OFFICER_INFO";
 const STORAGE_DEVICE_AUTH = "ETX_766_DEVICE_AUTH";
-const DEFAULT_HCCCD_BASE_URL = "http://localhost:8766";
+const DEFAULT_HCCCD_BASE_URL = "http://localhost:3000/api/ext766";
 const MAX_QUEUE_SIZE = 500;
 
 function generateEventId() {
@@ -93,9 +93,18 @@ async function enqueueDossierEvent(eventObj) {
   return trimmed.length;
 }
 
+function normalizeExt766BaseUrl(rawUrl) {
+  let clean = (rawUrl || DEFAULT_HCCCD_BASE_URL).trim().replace(/\/+$/, "");
+  clean = clean.replace(/\/(ext\/)?events$/i, "");
+  if (!/\/api\/ext766$/i.test(clean) && !/\/ext$/i.test(clean)) {
+    clean = `${clean}/api/ext766`;
+  }
+  return clean;
+}
+
 async function activateDeviceOnBackend(baseUrl, activationCode) {
-  const cleanBase = (baseUrl || DEFAULT_HCCCD_BASE_URL).replace(/\/+$/, "");
-  const resp = await fetch(`${cleanBase}/ext/activation/confirm`, {
+  const cleanBase = normalizeExt766BaseUrl(baseUrl);
+  const resp = await fetch(`${cleanBase}/activation/confirm`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code: (activationCode || "").trim() }),
@@ -116,16 +125,135 @@ async function activateDeviceOnBackend(baseUrl, activationCode) {
     activatedAt: body.activatedAt,
     revoked: false,
   };
+  const eventsUrl = `${cleanBase}/events`;
   await chrome.storage.local.set({
     [STORAGE_DEVICE_AUTH]: auth,
     [STORAGE_OFFICER_INFO]: {
       name: (body.officer && body.officer.name) || "",
       ward: body.unitName || "",
     },
-    ETX_766_CONFIG: { backendSyncUrl: `${cleanBase}/ext/events` },
+    ETX_766_CONFIG: { backendSyncUrl: eventsUrl },
   });
-  await flushEventQueue(`${cleanBase}/ext/events`, body.deviceKey);
+  await flushEventQueue(eventsUrl, body.deviceKey);
+  await pullOfficerOverviewFromBackend(cleanBase, body.deviceKey);
   return { success: true, auth };
+}
+
+function buildDossierRecordFromRemote(d) {
+  const transitions = {};
+  (d.timeline || []).forEach((st) => {
+    transitions[st.toStatus] = {
+      source: st.source || "auto_click",
+      timestamp: st.timestamp,
+      note: st.actionLabel || "",
+    };
+  });
+  return {
+    dossierId: d.dossierCode,
+    procedureCode: d.procedureCode || "",
+    softwareId: d.softwareId || "btp-hotich",
+    workingDayLimit: d.procedureCode === "2.000815" ? 1 : 5,
+    currentStatus: Number(d.currentStatus) || 1,
+    currentAssignee: d.currentAssignee || d.officerName || "",
+    statusEnteredAt: d.updatedAt || new Date().toISOString(),
+    dueDate: d.dueDate || null,
+    feeAmount: Number(d.feeAmount) || 0,
+    paymentStatus: d.paymentStatus || "unpaid",
+    digitizedCount: Number(d.digitizedCount) || 0,
+    supplementCount: Number(d.supplementCount) || 0,
+    locked: [3, 7, 8, 10].includes(Number(d.currentStatus)),
+    completedCounted: Number(d.currentStatus) >= 9,
+    transitions,
+    timeline: d.timeline || [],
+    updatedAt: d.updatedAt || new Date().toISOString(),
+  };
+}
+
+function buildStatsFromRemoteOverview(remote) {
+  const dossiers = Array.isArray(remote.dossiers) ? remote.dossiers : [];
+  const summary = remote.summary || {};
+  const total = dossiers.length;
+  const digitized = dossiers.filter((d) => Number(d.digitizedCount) > 0).length;
+  const onlinePay = dossiers.filter((d) => d.paymentStatus !== "unpaid").length;
+  const overdue = Number(summary.overdue) || 0;
+  const recentDossiers = dossiers.slice(0, 15).map((d) => ({
+    id: d.dossierCode,
+    type: `STATUS_${d.currentStatus}`,
+    statusCode: d.currentStatus,
+    source: "server_sync",
+    note: d.currentAssignee ? `Đang giữ: ${d.currentAssignee}` : "",
+    time: d.updatedAt
+      ? new Date(d.updatedAt).toLocaleTimeString("vi-VN")
+      : "--",
+  }));
+  const warningDossiers = (remote.slaAlerts || []).map((a) => ({
+    id: a.dossierCode,
+    reason: `${a.rule}: ${a.message}`,
+    time: new Date().toLocaleTimeString("vi-VN"),
+    cutoffAfter15: false,
+    deadlineReminder: a.severity === "danger"
+      ? "Cần xử lý gấp ngay!"
+      : "Cần đôn đốc trước hạn",
+  }));
+  return {
+    date: new Date().toISOString().split("T")[0],
+    totalReceived: total,
+    digitizedReceived: digitized,
+    onlineDossiers: total,
+    onlinePayments: onlinePay,
+    onTimeCompleted: Math.max(0, total - overdue),
+    totalCompleted: total,
+    satisfactionScore: 18.0,
+    warningDossiers,
+    recentDossiers,
+  };
+}
+
+async function pullOfficerOverviewFromBackend(overrideBaseUrl, overrideKey) {
+  const store = await chrome.storage.local.get([
+    STORAGE_DEVICE_AUTH,
+    "ETX_766_DOSSIER_STATES",
+  ]);
+  const auth = store[STORAGE_DEVICE_AUTH] || {};
+  if (auth.revoked && !overrideKey) {
+    return { pulled: false, revoked: true, error: "Thiết bị đã bị thu hồi" };
+  }
+  const key = overrideKey || auth.deviceKey || "";
+  const base = normalizeExt766BaseUrl(overrideBaseUrl || auth.apiBaseUrl);
+  if (!key || !base) {
+    return { pulled: false, skipped: true };
+  }
+  try {
+    const resp = await fetch(`${base}/me/overview`, {
+      method: "GET",
+      headers: { Authorization: `Device ${key}` },
+    });
+    if (resp.status === 401) {
+      auth.revoked = true;
+      await chrome.storage.local.set({ [STORAGE_DEVICE_AUTH]: auth });
+      return { pulled: false, revoked: true, error: "Thiết bị đã bị thu hồi" };
+    }
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const remote = await resp.json();
+    const mergedStates = { ...(store.ETX_766_DOSSIER_STATES || {}) };
+    (remote.dossiers || []).forEach((d) => {
+      if (d && d.dossierCode) {
+        mergedStates[d.dossierCode] = buildDossierRecordFromRemote(d);
+      }
+    });
+    const syncedStats = buildStatsFromRemoteOverview(remote);
+    await chrome.storage.local.set({
+      ETX_766_DOSSIER_STATES: mergedStates,
+      ETX_766_DAILY_STATS: syncedStats,
+    });
+    return {
+      pulled: true,
+      dossierCount: (remote.dossiers || []).length,
+      score766: remote.summary ? remote.summary.score766 : 0,
+    };
+  } catch (err) {
+    return { pulled: false, error: err.message };
+  }
 }
 
 async function flushEventQueue(backendSyncUrl, deviceKey) {
@@ -147,7 +275,7 @@ async function flushEventQueue(backendSyncUrl, deviceKey) {
   }
   const key = deviceKey || auth.deviceKey || "";
   const url = backendSyncUrl ||
-    (auth.apiBaseUrl ? `${auth.apiBaseUrl}/ext/events` : "");
+    (auth.apiBaseUrl ? `${auth.apiBaseUrl}/events` : "");
   if (queue.length === 0 || !url) {
     return { flushed: 0, remaining: queue.length, skipped: !url };
   }

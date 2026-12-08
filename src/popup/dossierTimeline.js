@@ -116,8 +116,9 @@ function setupEventQueueSync() {
   const msgEl = document.getElementById("sync-queue-msg");
   if (!btn) return;
   chrome.storage.local.get("ETX_766_CONFIG", (store) => {
-    const url = store.ETX_766_CONFIG && store.ETX_766_CONFIG.backendSyncUrl;
-    if (url && urlInput) urlInput.value = url;
+    const saved = store.ETX_766_CONFIG && store.ETX_766_CONFIG.backendSyncUrl;
+    const isOldMock = saved && saved.includes("localhost:8766");
+    if (saved && !isOldMock && urlInput) urlInput.value = saved;
   });
   btn.onclick = () => {
     const syncUrl = urlInput ? urlInput.value.trim() : "";
@@ -125,20 +126,21 @@ function setupEventQueueSync() {
       { action: "FLUSH_EVENT_QUEUE", syncUrl },
       (res) => {
         if (!msgEl) return;
-        if (res && res.skipped) {
+        if (res && res.skipped && !res.pulled) {
           msgEl.innerHTML =
             `<span style="color:#92400e;font-size:10.5px;">` +
             `ℹ️ Chưa kết nối máy chủ phường. Đang giữ tạm ${res.remaining} bước trên máy.</span>`;
         } else if (res && res.success) {
           msgEl.innerHTML =
             `<span style="color:#166534;font-size:10.5px;">` +
-            `✅ Đã gửi ${res.flushed} bước xử lý lên hệ thống phường!</span>`;
+            `✅ Đã đồng bộ 2 chiều (gửi ${res.flushed || 0} bước · tải ${res.pulledCount || 0} hồ sơ)!</span>`;
         } else {
           msgEl.innerHTML =
             `<span style="color:#b91c1c;font-size:10.5px;">` +
-            `⚠️ Chưa gửi được (mất mạng hoặc chưa kết nối), sẽ tự gửi lại sau.</span>`;
+            `⚠️ Chưa đồng bộ được (mất mạng hoặc chưa kết nối), sẽ tự thử lại sau.</span>`;
         }
         refreshDossierTimelinePanel();
+        if (window.reloadDashboardStats) window.reloadDashboardStats();
       }
     );
   };
@@ -174,8 +176,8 @@ function setupDeviceActivation() {
     if (!code) return;
     const rawUrl = urlInput ? urlInput.value.trim() : "";
     const baseUrl = rawUrl
-      ? rawUrl.replace(/\/ext\/events\/?$/, "")
-      : "http://localhost:8766";
+      ? rawUrl.replace(/\/(ext\/)?events\/?$/i, "")
+      : "http://localhost:3000/api/ext766";
     chrome.runtime.sendMessage(
       { action: "ACTIVATE_DEVICE", data: { baseUrl, code } },
       (res) => {
@@ -183,6 +185,7 @@ function setupDeviceActivation() {
           renderAuth(res.auth);
           if (codeInput) codeInput.value = "";
           refreshDossierTimelinePanel();
+          if (window.reloadDashboardStats) window.reloadDashboardStats();
         } else {
           statusEl.style.color = "#b91c1c";
           statusEl.innerText =
@@ -197,6 +200,12 @@ function initDossierTimeline() {
   refreshDossierTimelinePanel();
   setupEventQueueSync();
   setupDeviceActivation();
+  chrome.runtime.sendMessage({ action: "SYNC_FROM_BACKEND" }, (res) => {
+    if (res && res.pulled) {
+      refreshDossierTimelinePanel();
+      if (window.reloadDashboardStats) window.reloadDashboardStats();
+    }
+  });
 }
 
 if (typeof window !== "undefined") {

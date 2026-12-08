@@ -39,6 +39,10 @@ function loadDashboardStats() {
   });
 }
 
+if (typeof window !== "undefined") {
+  window.reloadDashboardStats = loadDashboardStats;
+}
+
 function setText(id, text) {
   const el = document.getElementById(id);
   if (el) el.innerText = text;
