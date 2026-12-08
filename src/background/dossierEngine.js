@@ -118,6 +118,7 @@ async function activateDeviceOnBackend(baseUrl, activationCode) {
   }
   const auth = {
     apiBaseUrl: cleanBase,
+    webDashboardUrl: body.webDashboardUrl || "",
     deviceKey: body.deviceKey,
     officer: body.officer,
     unitId: body.unitId,

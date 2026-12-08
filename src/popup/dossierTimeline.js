@@ -110,16 +110,72 @@ function refreshDossierTimelinePanel() {
   });
 }
 
+const ENV_PRESETS = {
+  dev: {
+    eventsUrl: "http://localhost:3000/api/ext766/events",
+    webUrl: "http://localhost:3001/theo-doi-766",
+  },
+  test: {
+    eventsUrl: "https://hccd.mitc.vn/svc/ms/canbo/api/ext766/events",
+    webUrl: "https://hccd.mitc.vn/canbo/theo-doi-766",
+  },
+  test_danang: {
+    eventsUrl: "https://hccd.danang.local/svc/ms/canbo/api/ext766/events",
+    webUrl: "https://hccd.danang.local/canbo/theo-doi-766",
+  },
+  prod: {
+    eventsUrl: "https://hccd.danang.gov.vn/svc/ms/canbo/api/ext766/events",
+    webUrl: "https://hccd.danang.gov.vn/canbo/theo-doi-766",
+  },
+};
+
+function detectEnvKey(eventsUrl) {
+  const clean = String(eventsUrl || "").trim();
+  for (const [k, cfg] of Object.entries(ENV_PRESETS)) {
+    if (cfg.eventsUrl === clean) return k;
+  }
+  return "custom";
+}
+
+function updateDashboardLinkFromUrl(eventsUrl, explicitWebUrl) {
+  const link = document.getElementById("link-leader-dashboard");
+  if (!link) return;
+  if (explicitWebUrl) {
+    link.href = explicitWebUrl;
+    return;
+  }
+  const key = detectEnvKey(eventsUrl);
+  if (ENV_PRESETS[key]) {
+    link.href = ENV_PRESETS[key].webUrl;
+  }
+}
+
 function setupEventQueueSync() {
   const btn = document.getElementById("btn-sync-event-queue");
   const urlInput = document.getElementById("backend-sync-url");
+  const envSelect = document.getElementById("backend-env-select");
   const msgEl = document.getElementById("sync-queue-msg");
   if (!btn) return;
   chrome.storage.local.get("ETX_766_CONFIG", (store) => {
     const saved = store.ETX_766_CONFIG && store.ETX_766_CONFIG.backendSyncUrl;
     const isOldMock = saved && saved.includes("localhost:8766");
-    if (saved && !isOldMock && urlInput) urlInput.value = saved;
+    if (saved && !isOldMock && urlInput) {
+      urlInput.value = saved;
+      if (envSelect) envSelect.value = detectEnvKey(saved);
+      updateDashboardLinkFromUrl(saved);
+    }
   });
+  if (envSelect && urlInput) {
+    envSelect.onchange = () => {
+      const preset = ENV_PRESETS[envSelect.value];
+      if (!preset) return;
+      urlInput.value = preset.eventsUrl;
+      updateDashboardLinkFromUrl(preset.eventsUrl, preset.webUrl);
+      chrome.storage.local.set({
+        ETX_766_CONFIG: { backendSyncUrl: preset.eventsUrl },
+      });
+    };
+  }
   btn.onclick = () => {
     const syncUrl = urlInput ? urlInput.value.trim() : "";
     chrome.runtime.sendMessage(
@@ -163,6 +219,9 @@ function setupDeviceActivation() {
     statusEl.style.color = "#166534";
     statusEl.innerText =
       `🟢 Đã kết nối: ${auth.officer.name} (${auth.unitName || ""})`;
+    if (auth.webDashboardUrl) {
+      updateDashboardLinkFromUrl("", auth.webDashboardUrl);
+    }
     const nameEl = document.getElementById("report-officer-name");
     const wardEl = document.getElementById("report-officer-ward");
     if (nameEl) nameEl.value = auth.officer.name || "";

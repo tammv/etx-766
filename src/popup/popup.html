@@ -312,11 +312,18 @@
         <div id="sla-alerts-list" style="margin-bottom:6px;"></div>
         <div id="dossier-timeline-list" style="max-height:150px;overflow-y:auto;"></div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;padding-top:6px;border-top:1px dashed #cbd5e1;">
-          <button id="btn-sync-event-queue" class="btn btn-secondary" style="padding:4px 8px;font-size:10.5px;">🔄 Gửi dữ liệu ngay</button>
-          <a href="http://localhost:3001/theo-doi-766" target="_blank" style="font-size:11px;color:#0369a1;font-weight:700;text-decoration:none;">📊 Xem trang tổng hợp Phường ↗</a>
+          <button id="btn-sync-event-queue" class="btn btn-secondary" style="padding:4px 8px;font-size:10.5px;">🔄 Đồng bộ ngay</button>
+          <a id="link-leader-dashboard" href="http://localhost:3001/theo-doi-766" target="_blank" style="font-size:11px;color:#0369a1;font-weight:700;text-decoration:none;">📊 Xem trang tổng hợp Phường ↗</a>
         </div>
         <details style="margin-top:5px;">
-          <summary style="font-size:10px;color:#64748b;cursor:pointer;">⚙️ Cài đặt máy chủ (chỉ dùng khi kỹ thuật hướng dẫn)</summary>
+          <summary style="font-size:10px;color:#64748b;cursor:pointer;">⚙️ Cài đặt máy chủ (Dev / Test / Prod)</summary>
+          <select id="backend-env-select" style="width:100%;box-sizing:border-box;margin-top:4px;padding:4px 6px;font-size:10.5px;border:1px solid #cbd5e1;border-radius:4px;">
+            <option value="dev">Dev (localhost:3000)</option>
+            <option value="test">Test MiTC (hccd.mitc.vn)</option>
+            <option value="test_danang">Test Đà Nẵng (hccd.danang.local)</option>
+            <option value="prod">Production Đà Nẵng (hccd.danang.gov.vn)</option>
+            <option value="custom">Tùy chỉnh...</option>
+          </select>
           <input type="text" id="backend-sync-url" value="http://localhost:3000/api/ext766/events" placeholder="Địa chỉ máy chủ phường" style="width:100%;box-sizing:border-box;margin-top:4px;padding:4px 6px;font-size:10.5px;border:1px solid #cbd5e1;border-radius:4px;" />
         </details>
         <div id="sync-queue-msg" style="margin-top:3px;"></div>
