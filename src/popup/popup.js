@@ -64,17 +64,21 @@ function renderScoreCard(scoreResult) {
 function renderMetrics(stats, scoreResult) {
   const rec = stats.totalReceived || 0;
   const comp = stats.totalCompleted || 0;
+  const feeReq = typeof stats.feeRequiredCount === "number"
+    ? stats.feeRequiredCount
+    : rec;
   const digP = rec > 0
     ? Math.round(((stats.digitizedReceived || 0) / rec) * 100) : 0;
-  const payP = rec > 0
-    ? Math.round(((stats.onlinePayments || 0) / rec) * 100) : 0;
+  const payText = rec > 0 && feeReq === 0
+    ? "Miễn phí"
+    : `${feeReq > 0 ? Math.round(((stats.onlinePayments || 0) / feeReq) * 100) : 0}%`;
   const onlP = rec > 0
     ? Math.round(((stats.onlineDossiers || 0) / rec) * 100) : 0;
   const ontP = comp > 0
     ? Math.round(((stats.onTimeCompleted || 0) / comp) * 100) : 0;
 
   setText("lbl-digitized", `${digP}%`);
-  setText("lbl-payment", `${payP}%`);
+  setText("lbl-payment", payText);
   setText("lbl-online", `${onlP}%`);
   setText("lbl-ontime", `${ontP}%`);
 

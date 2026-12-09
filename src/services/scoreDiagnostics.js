@@ -59,6 +59,9 @@ function getOnlineDiagnostic(stats, score) {
 }
 
 function getPaymentDiagnostic(stats, score) {
+  if (stats && stats.totalReceived > 0 && stats.feeRequiredCount === 0) {
+    return null;
+  }
   const lost = Math.round((MAX_SCORES.PAYMENT - score) * 100) / 100;
   if (lost <= 0) return null;
   return {

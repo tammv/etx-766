@@ -67,7 +67,19 @@ function extractAssignee() {
   return "";
 }
 
-function extractFeeAndPayment(pageText) {
+function detectFeeFreeFromPage(pageText, feeAmount) {
+  if (feeAmount > 0) return false;
+  const lower = (pageText || "").toLowerCase();
+  return (
+    lower.includes("không thu phí") ||
+    lower.includes("miễn phí") ||
+    lower.includes("không phát sinh phí") ||
+    /(?:lệ phí|phí giải quyết|tổng tiền)\s*[:\-]?\s*0\s*(?:đ|vnđ|đồng)?\b/i
+      .test(lower)
+  );
+}
+
+function extractFeeAndPayment(pageText, wf) {
   const lower = (pageText || "").toLowerCase();
   let feeAmount = 0;
   const feeMatch = (pageText || "").match(
@@ -77,15 +89,21 @@ function extractFeeAndPayment(pageText) {
     const digits = feeMatch[1].replace(/[^\d]/g, "");
     feeAmount = parseInt(digits, 10) || 0;
   }
-  let paymentStatus = "unpaid";
-  if (lower.includes("thanh toán thành công") ||
-      lower.includes("đã thanh toán")) {
-    paymentStatus = "paid";
-  } else if (lower.includes("thanh toán bằng mã qr") ||
-      lower.includes("quét mã qr")) {
-    paymentStatus = "qr_pending";
+  const hasFee =
+    wf && wf.hasFee === false
+      ? false
+      : !detectFeeFreeFromPage(pageText, feeAmount);
+  let paymentStatus = hasFee ? "unpaid" : "not_applicable";
+  if (hasFee) {
+    if (lower.includes("thanh toán thành công") ||
+        lower.includes("đã thanh toán")) {
+      paymentStatus = "paid";
+    } else if (lower.includes("thanh toán bằng mã qr") ||
+        lower.includes("quét mã qr")) {
+      paymentStatus = "qr_pending";
+    }
   }
-  return { feeAmount, paymentStatus };
+  return { hasFee, feeAmount, paymentStatus };
 }
 
 function extractDigitizedCount() {
@@ -129,18 +147,28 @@ function extractDossierContext(currentWorkflows) {
     : null;
   const dueDate = extractDueDate(pageText);
   const assignee = extractAssignee();
-  const { feeAmount, paymentStatus } = extractFeeAndPayment(pageText);
+  const { hasFee, feeAmount, paymentStatus } = extractFeeAndPayment(
+    pageText,
+    wf
+  );
   const digitizedCount = extractDigitizedCount();
   const officerName = extractOfficerNameFromHeader();
+  const csdlChecked = Boolean(
+    window.PreflightValidator &&
+      typeof window.PreflightValidator.detectIdentityLookupState === "function" &&
+      window.PreflightValidator.detectIdentityLookupState().done
+  );
   return {
     procedureCode,
     softwareId: (wf && wf.softwareId) || "btp-hotich",
     workingDayLimit: (wf && wf.workingDayLimit) || 1,
+    hasFee,
     dueDate,
     assignee,
     feeAmount,
     paymentStatus,
     digitizedCount,
+    csdlChecked,
     officerName,
   };
 }

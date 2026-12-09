@@ -53,6 +53,7 @@ function getInitialStats() {
     totalReceived: 0,
     digitizedReceived: 0,
     onlineDossiers: 0,
+    feeRequiredCount: 0,
     onlinePayments: 0,
     onTimeCompleted: 0,
     totalCompleted: 0,
@@ -65,12 +66,25 @@ function getInitialStats() {
 function calculateBreakdownValues(stats) {
   const rec = stats.totalReceived || 0;
   const comp = stats.totalCompleted || 0;
+  const feeReq = typeof stats.feeRequiredCount === "number"
+    ? stats.feeRequiredCount
+    : rec;
+  let payment = 0;
+  if (rec > 0 && feeReq === 0) {
+    payment = 10.0;
+  } else if (feeReq > 0) {
+    payment = Math.min(10.0, ((stats.onlinePayments || 0) / feeReq) * 10.0);
+  }
   return {
-    online: rec > 0 ? ((stats.onlineDossiers || 0) / rec) * 10.0 : 0,
-    payment: rec > 0 ? ((stats.onlinePayments || 0) / rec) * 10.0 : 0,
-    digitization: rec > 0 ? ((stats.digitizedReceived || 0) / rec) * 22.0 : 0,
-    progress: comp > 0 ? ((stats.onTimeCompleted || 0) / comp) * 20.0 : 0,
-    satisfaction: stats.satisfactionScore || 18.0,
+    online: rec > 0
+      ? Math.min(10.0, ((stats.onlineDossiers || 0) / rec) * 10.0) : 0,
+    payment,
+    digitization: rec > 0
+      ? Math.min(22.0, ((stats.digitizedReceived || 0) / rec) * 22.0) : 0,
+    progress: comp > 0
+      ? Math.min(20.0, ((stats.onTimeCompleted || 0) / comp) * 20.0) : 0,
+    satisfaction: Math.min(18.0, stats.satisfactionScore || 18.0),
+    transparency: rec > 0 || comp > 0 ? 6.0 : 0,
   };
 }
 
@@ -96,7 +110,7 @@ function computeScoreBreakdown(stats) {
   }
   const raw = calculateBreakdownValues(stats);
   const total = raw.online + raw.payment + raw.digitization +
-    raw.progress + raw.satisfaction;
+    raw.progress + raw.satisfaction + (raw.transparency || 0);
   const rounded = Math.round(total * 100) / 100;
   return {
     total: rounded,
@@ -108,6 +122,7 @@ function computeScoreBreakdown(stats) {
       digitization: Math.round(raw.digitization * 100) / 100,
       progress: Math.round(raw.progress * 100) / 100,
       satisfaction: Math.round(raw.satisfaction * 100) / 100,
+      transparency: Math.round((raw.transparency || 0) * 100) / 100,
     },
   };
 }
@@ -584,12 +599,35 @@ function recordStatusOnDossier(dossierStates, payload) {
 }
 
 function applyStatsForEvent(stats, eventData, statusCode, dossierRecord) {
+  const isFeeFree =
+    eventData.hasFee === false ||
+    eventData.paymentStatus === "not_applicable" ||
+    Boolean(eventData.kpiFlags && eventData.kpiFlags.feeExempt);
+
   if (eventData.type === "RECEIVE_SUCCESS" || statusCode === 2) {
     stats.totalReceived += 1;
-    if (eventData.isDigitized) stats.digitizedReceived += 1;
+    if (!isFeeFree) {
+      stats.feeRequiredCount = (stats.feeRequiredCount || 0) + 1;
+    }
+    if (eventData.isDigitized || (eventData.digitizedCount || 0) > 0) {
+      stats.digitizedReceived += 1;
+    }
     if (eventData.isOnline) stats.onlineDossiers += 1;
+    if (
+      !isFeeFree &&
+      (eventData.paymentStatus === "paid" ||
+        eventData.paymentStatus === "qr_pending")
+    ) {
+      if (!dossierRecord || !dossierRecord.paymentCounted) {
+        stats.onlinePayments += 1;
+        if (dossierRecord) dossierRecord.paymentCounted = true;
+      }
+    }
   } else if (eventData.type === "PAYMENT_SUCCESS" || statusCode === 6) {
-    stats.onlinePayments += 1;
+    if (!dossierRecord || !dossierRecord.paymentCounted) {
+      stats.onlinePayments += 1;
+      if (dossierRecord) dossierRecord.paymentCounted = true;
+    }
   } else if (statusCode === 9 || statusCode === 10 ||
       eventData.type === "COMPLETE_SUCCESS") {
     if (!dossierRecord || !dossierRecord.completedCounted) {
@@ -639,11 +677,18 @@ async function handleLogEvent(eventData, sendResponse) {
   const officerInfo = data[STORAGE_OFFICER_INFO] || {};
   const statusCode = resolveStatusCodeFromEvent(eventData);
   const source = eventData.source || "auto_click";
+  let effectiveDossierId = (eventData.dossierId || "").trim();
+  if (!effectiveDossierId && statusCode > 0) {
+    const procTag = (eventData.procedureCode || "TTHC")
+      .replace(/[^a-zA-Z0-9.]/g, "");
+    effectiveDossierId = `AUTO-${procTag}-${Date.now().toString(36).slice(-5)}`;
+  }
   let stateRes = { applied: true, isUpgradeOnly: false, record: null, events: [] };
 
-  if (eventData.dossierId && statusCode > 0) {
+  if (effectiveDossierId && statusCode > 0) {
     stateRes = recordStatusOnDossier(dossierStates, {
       ...eventData,
+      dossierId: effectiveDossierId,
       officerId: officerInfo.name || eventData.officerName || "can-bo-mot-cua",
       unitId: officerInfo.ward || "UBND phường Ngũ Hành Sơn",
       statusCode,
@@ -652,14 +697,22 @@ async function handleLogEvent(eventData, sendResponse) {
   }
   if (stateRes.applied && !stateRes.isUpgradeOnly) {
     applyStatsForEvent(stats, eventData, statusCode, stateRes.record);
-    appendRecentDossier(stats, { ...eventData, source }, statusCode);
+    appendRecentDossier(
+      stats,
+      { ...eventData, dossierId: effectiveDossierId, source },
+      statusCode
+    );
   }
+  const scoreResult = computeScoreBreakdown(stats);
+  const enrichedEvents = (stateRes.events || []).map((evt) => ({
+    ...evt,
+    scoreSnapshot: scoreResult,
+  }));
   await chrome.storage.local.set({
     [STORAGE_STATS]: stats,
     [STORAGE_DOSSIER_STATES]: dossierStates,
   });
-  await enqueueCreatedEvents(stateRes.events);
-  const scoreResult = computeScoreBreakdown(stats);
+  await enqueueCreatedEvents(enrichedEvents);
   sendResponse({
     success: true,
     applied: stateRes.applied,

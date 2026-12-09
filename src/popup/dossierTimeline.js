@@ -68,9 +68,13 @@ function renderDossierTimelineCards(dossierStates) {
     String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))
   );
   box.innerHTML = items.slice(0, 8).map((d) => {
-    const payLabel = d.paymentStatus === "paid"
-      ? "💳 Đã TT QR"
-      : (d.paymentStatus === "qr_pending" ? "⏳ Chờ quét QR" : "⚪ Chưa TT");
+    const payLabel = d.paymentStatus === "not_applicable"
+      ? "🆓 Không thu phí"
+      : (d.paymentStatus === "paid"
+        ? "💳 Đã TT QR"
+        : (d.paymentStatus === "qr_pending"
+          ? "⏳ Chờ quét QR"
+          : "⚪ Chưa TT"));
     const dueLabel = d.hoursToDue !== null && d.hoursToDue !== undefined
       ? (d.hoursToDue <= 0
           ? `⚠️ Quá hạn ${Math.abs(d.hoursToDue)}h`

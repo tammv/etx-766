@@ -13,6 +13,10 @@ function generateEventId() {
 
 function createDossierEvent(params) {
   const nowIso = new Date().toISOString();
+  const isFeeFree =
+    params.hasFee === false ||
+    params.paymentStatus === "not_applicable" ||
+    Boolean(params.kpiFlags && params.kpiFlags.feeExempt);
   return {
     type: "dossier_transition",
     eventId: generateEventId(),
@@ -28,11 +32,18 @@ function createDossierEvent(params) {
     actionLabel: params.actionLabel || "",
     source: params.source || "auto_click",
     assignee: params.assignee || "",
-    feeAmount: Number(params.feeAmount) || 0,
-    paymentStatus: params.paymentStatus || "unpaid",
+    hasFee: !isFeeFree,
+    feeAmount: isFeeFree ? 0 : (Number(params.feeAmount) || 0),
+    paymentStatus: isFeeFree
+      ? "not_applicable"
+      : (params.paymentStatus || "unpaid"),
     digitizedCount: Number(params.digitizedCount) || 0,
-    kpiFlags: params.kpiFlags || {},
+    kpiFlags: {
+      ...(params.kpiFlags || {}),
+      feeExempt: isFeeFree,
+    },
     dueDate: params.dueDate || null,
+    scoreSnapshot: params.scoreSnapshot || null,
     timestamp: params.timestamp || nowIso,
   };
 }
@@ -60,10 +71,18 @@ function syncDossierMetadata(record, payload, statusCode, nowIso) {
   }
   if (payload.dueDate) record.dueDate = payload.dueDate;
   if (payload.assignee) record.currentAssignee = payload.assignee;
-  if (Number(payload.feeAmount) > 0) {
+  if (payload.hasFee === false || payload.paymentStatus === "not_applicable") {
+    record.hasFee = false;
+    record.paymentStatus = "not_applicable";
+  } else if (Number(payload.feeAmount) > 0) {
+    record.hasFee = true;
     record.feeAmount = Number(payload.feeAmount);
   }
-  if (payload.paymentStatus && payload.paymentStatus !== "unpaid") {
+  if (
+    record.hasFee !== false &&
+    payload.paymentStatus &&
+    payload.paymentStatus !== "unpaid"
+  ) {
     record.paymentStatus = payload.paymentStatus;
   }
   if (Number(payload.digitizedCount) > 0) {
@@ -158,6 +177,7 @@ function buildDossierRecordFromRemote(d) {
     currentAssignee: d.currentAssignee || d.officerName || "",
     statusEnteredAt: d.updatedAt || new Date().toISOString(),
     dueDate: d.dueDate || null,
+    hasFee: d.hasFee !== false && d.paymentStatus !== "not_applicable",
     feeAmount: Number(d.feeAmount) || 0,
     paymentStatus: d.paymentStatus || "unpaid",
     digitizedCount: Number(d.digitizedCount) || 0,
@@ -175,7 +195,13 @@ function buildStatsFromRemoteOverview(remote) {
   const summary = remote.summary || {};
   const total = dossiers.length;
   const digitized = dossiers.filter((d) => Number(d.digitizedCount) > 0).length;
-  const onlinePay = dossiers.filter((d) => d.paymentStatus !== "unpaid").length;
+  const feeRequiredDossiers = dossiers.filter(
+    (d) => d.hasFee !== false && d.paymentStatus !== "not_applicable"
+  );
+  const feeRequiredCount = feeRequiredDossiers.length;
+  const onlinePay = feeRequiredDossiers.filter(
+    (d) => d.paymentStatus === "paid" || d.paymentStatus === "qr_pending"
+  ).length;
   const overdue = Number(summary.overdue) || 0;
   const recentDossiers = dossiers.slice(0, 15).map((d) => ({
     id: d.dossierCode,
@@ -201,6 +227,7 @@ function buildStatsFromRemoteOverview(remote) {
     totalReceived: total,
     digitizedReceived: digitized,
     onlineDossiers: total,
+    feeRequiredCount,
     onlinePayments: onlinePay,
     onTimeCompleted: Math.max(0, total - overdue),
     totalCompleted: total,

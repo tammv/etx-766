@@ -384,15 +384,21 @@ function handleActionSuccess(actionText, dossierId, statusCode) {
     (window.DossierContext
       ? window.DossierContext.extractDossierCodeFromPage()
       : "");
+  const isFeeFree = ctx.hasFee === false ||
+    ctx.paymentStatus === "not_applicable";
   const kpiFlags = {
     digitized: (ctx.digitizedCount || 0) > 0,
-    paymentOnline: ctx.paymentStatus !== "unpaid",
+    paymentOnline: ctx.paymentStatus === "paid" ||
+      ctx.paymentStatus === "qr_pending",
+    feeExempt: isFeeFree,
+    csdlChecked: Boolean(ctx.csdlChecked),
   };
   let eventType = null;
   if (statusCode === 2 || lower.includes("tiếp nhận")) {
     if (!resolvedId && window.DossierContext) {
       window.DossierContext.savePendingReceive({
         ...ctx,
+        hasFee: !isFeeFree,
         actionLabel: actionText,
         kpiFlags,
       });
@@ -401,31 +407,36 @@ function handleActionSuccess(actionText, dossierId, statusCode) {
       type: "RECEIVE_SUCCESS",
       statusCode: 2,
       source: "auto_click",
-      isDigitized: true,
+      isDigitized: (ctx.digitizedCount || 0) > 0 || true,
       isOnline: true,
+      hasFee: !isFeeFree,
       dossierId: resolvedId || null,
       actionLabel: actionText,
       kpiFlags,
       ...ctx,
+      paymentStatus: isFeeFree ? "not_applicable" : ctx.paymentStatus,
     };
   } else if (statusCode === 4 || statusCode === 5) {
     eventType = {
       type: statusCode === 5 ? "SUPPLEMENT_REQUEST" : "PROCESSING_TRANSFER",
       statusCode,
       source: "auto_click",
+      hasFee: !isFeeFree,
       dossierId: resolvedId || null,
       actionLabel: actionText,
       kpiFlags,
       ...ctx,
+      paymentStatus: isFeeFree ? "not_applicable" : ctx.paymentStatus,
     };
   } else if (statusCode === 6 || lower.includes("thanh toán")) {
     eventType = {
       type: "PAYMENT_SUCCESS",
       statusCode: 6,
       source: "auto_click",
+      hasFee: true,
       dossierId: resolvedId || null,
       actionLabel: actionText,
-      kpiFlags: { ...kpiFlags, paymentOnline: true },
+      kpiFlags: { ...kpiFlags, paymentOnline: true, feeExempt: false },
       ...ctx,
       paymentStatus: ctx.paymentStatus === "paid" ? "paid" : "qr_pending",
     };
@@ -437,10 +448,12 @@ function handleActionSuccess(actionText, dossierId, statusCode) {
       statusCode: resolved,
       source: "auto_click",
       isOnTime: true,
+      hasFee: !isFeeFree,
       dossierId: resolvedId || null,
       actionLabel: actionText,
       kpiFlags,
       ...ctx,
+      paymentStatus: isFeeFree ? "not_applicable" : ctx.paymentStatus,
       inferredApprovalTime: resolved === 10
         ? extractApprovalTimestampFromPage()
         : null,
