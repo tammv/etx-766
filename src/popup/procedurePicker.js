@@ -87,9 +87,6 @@ function applySelectedProcedure(item, hintEl, resultsEl, searchEl) {
   if (window.FlowEditor && Array.isArray(item.mainFlow)) {
     window.FlowEditor.setMainFlow(item.mainFlow, false);
   }
-  if (window.SoftwareButtons) {
-    window.SoftwareButtons.renderSharedButtonsBox();
-  }
   if (searchEl) searchEl.value = `${item.code} - ${item.name}`;
   if (resultsEl) resultsEl.style.display = "none";
   if (hintEl) {

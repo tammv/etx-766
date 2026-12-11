@@ -2,7 +2,50 @@
 
 let activeRecordingSession = null;
 
+function initOfficerAndGuardModes() {
+  const techBtn = document.getElementById("btn-toggle-tech-mode");
+  const wfTabBtn = document.getElementById("tab-btn-workflow");
+  const guardSelect = document.getElementById("guard-mode-select");
+
+  const applyTechMode = (enabled) => {
+    if (wfTabBtn) wfTabBtn.style.display = enabled ? "" : "none";
+    if (techBtn) {
+      techBtn.style.background = enabled
+        ? "rgba(250,204,21,0.32)"
+        : "rgba(255,255,255,0.16)";
+      techBtn.innerText = enabled ? "🔧 Kỹ thuật: ON" : "🔧 Kỹ thuật";
+    }
+  };
+
+  chrome.storage.local.get(
+    ["ETX_766_TECH_MODE", "ETX_766_GUARD_MODE"],
+    (store) => {
+      applyTechMode(Boolean(store && store.ETX_766_TECH_MODE));
+      if (guardSelect) {
+        guardSelect.value = (store && store.ETX_766_GUARD_MODE) || "soft";
+      }
+    }
+  );
+
+  if (techBtn) {
+    techBtn.onclick = () => {
+      chrome.storage.local.get("ETX_766_TECH_MODE", (store) => {
+        const next = !(store && store.ETX_766_TECH_MODE);
+        chrome.storage.local.set({ ETX_766_TECH_MODE: next });
+        applyTechMode(next);
+        if (next && wfTabBtn) wfTabBtn.click();
+      });
+    };
+  }
+  if (guardSelect) {
+    guardSelect.onchange = () => {
+      chrome.storage.local.set({ ETX_766_GUARD_MODE: guardSelect.value });
+    };
+  }
+}
+
 function initTabs() {
+  initOfficerAndGuardModes();
   const tabButtons = document.querySelectorAll(".tab-btn");
   const contents = document.querySelectorAll(".tab-content");
   tabButtons.forEach((btn) => {
@@ -506,9 +549,6 @@ function finishRecordingFromPopup(bStart, bStop, msgEl, sBox, mBox) {
       `<span style="color:#16a34a;font-size:11.5px;font-weight:600;">` +
       `✅ Đã lưu "${code}" (${steps.length} bước) & Tải xuống JSON!</span>`;
     loadWorkflowsList();
-    if (window.SoftwareButtons) {
-      window.SoftwareButtons.refreshSharedButtons();
-    }
   });
 }
 
@@ -558,9 +598,6 @@ function bindImportInput(input, importMsg) {
             : `<span style="color:#ef4444;">❌ Lỗi: ${res.error}</span>`;
           if (ok) {
             loadWorkflowsList();
-            if (window.SoftwareButtons) {
-              window.SoftwareButtons.refreshSharedButtons();
-            }
           }
         }
       );
@@ -576,9 +613,6 @@ function bindResetButton(btn) {
       chrome.runtime.sendMessage({ action: "RESET_DATA" }, () => {
         loadWorkflowsList();
         loadDashboardStats();
-        if (window.SoftwareButtons) {
-          window.SoftwareButtons.refreshSharedButtons();
-        }
         alert("Đã đặt lại dữ liệu thành công!");
       });
     }
@@ -639,25 +673,14 @@ function loadWorkflowsList() {
     if (list.length === 0) {
       container.innerHTML =
         `<div style="font-size:11px;color:#64748b;padding:4px 0;">` +
-        `Chưa có kịch bản. Bấm 'Ghi thao tác' hoặc 'Nạp mẫu'!</div>`;
+        `Chưa có kịch bản. Bấm 'Bắt đầu Ghi thao tác' hoặc 'Nhập file JSON'!</div>`;
       return;
     }
     list.forEach((wf) => container.appendChild(renderWorkflowItem(wf)));
   });
 }
 
-function setupPdfWorkflowsLoader() {
-  const btnLoad = document.getElementById("btn-load-pdf-samples");
-  if (btnLoad) {
-    btnLoad.onclick = () => {
-      chrome.runtime.sendMessage({ action: "LOAD_PDF_WORKFLOWS" }, (res) => {
-        if (res && res.success) {
-          alert(`Đã nạp ${res.count} kịch bản chuẩn Một cửa Bộ KH&CN!`);
-          loadWorkflowsList();
-        }
-      });
-    };
-  }
+function setupRefreshScoreButton() {
   const btnRefresh = document.getElementById("btn-refresh-score");
   if (btnRefresh) btnRefresh.onclick = loadDashboardStats;
 }
@@ -721,14 +744,11 @@ document.addEventListener("DOMContentLoaded", () => {
   renderGuideList();
   setupRecorderControls();
   setupExportImport();
-  setupPdfWorkflowsLoader();
+  setupRefreshScoreButton();
   setupManualStatusUpdater();
   loadWorkflowsList();
   if (window.FlowEditor) {
     window.FlowEditor.initFlowEditor();
-  }
-  if (window.SoftwareButtons) {
-    window.SoftwareButtons.initSharedButtons();
   }
   if (window.ProcedurePicker) {
     window.ProcedurePicker.initProcedurePicker();

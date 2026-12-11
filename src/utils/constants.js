@@ -108,69 +108,7 @@ const ACTION_MAP_TO_STATUS = {
   "kết thúc": 10,
 };
 
-const DEFAULT_WORKFLOWS = {
-  "2.000815": {
-    procedureCode: "2.000815",
-    procedureName: "Chứng thực bản sao từ bản chính / " +
-      "Chứng thực bản sao điện tử từ bản chính",
-    softwareId: "btp-hotich",
-    department: "Bộ phận Một cửa",
-    targetDays: 1,
-    workingDayLimit: 1,
-    hasFee: true,
-    resultIsDocument: true,
-    mainFlow: [1, 2, 4, 6, 9, 10],
-    serviceUrl: "https://motcua.moj.gov.vn/motcua/",
-    urlPattern: "https://motcua.moj.gov.vn/",
-    steps: [
-      {
-        order: 1,
-        actionName: "Lưu & in phiếu hẹn (Tiếp nhận)",
-        statusCode: 2,
-        targetText: "Lưu & in phiếu hẹn",
-        targetTag: "button",
-        selector: "",
-        requiresScan: true,
-        requiresSignedResult: false,
-        blockSecondSupplement: false,
-      },
-      {
-        order: 2,
-        actionName: "Chuyển sang Thụ lý hồ sơ",
-        statusCode: 4,
-        targetText: "Chuyển",
-        targetTag: "button",
-        selector: "",
-        requiresScan: false,
-        requiresSignedResult: false,
-        blockSecondSupplement: false,
-      },
-      {
-        order: 3,
-        actionName: "Thụ lý hồ sơ - Chuyển xử lý trình Lãnh đạo",
-        statusCode: 4,
-        targetText: "Chuyển xử lý",
-        targetTag: "button",
-        selector: "",
-        requiresScan: false,
-        requiresSignedResult: false,
-        blockSecondSupplement: false,
-      },
-      {
-        order: 4,
-        actionName: "Thu phí trực tuyến (Mã QR)",
-        statusCode: 6,
-        targetText: "Tiếp tục thanh toán",
-        targetTag: "button",
-        selector: "",
-        requiresScan: false,
-        requiresSignedResult: false,
-        blockSecondSupplement: false,
-      },
-    ],
-    recordedAt: "2026-12-08T00:00:00.000Z",
-  },
-};
+const DEFAULT_WORKFLOWS = {};
 
 const STORAGE_KEYS = {
   CONFIG: "ETX_766_CONFIG",

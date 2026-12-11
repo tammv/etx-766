@@ -8,8 +8,10 @@ try {
 const STORAGE_WORKFLOWS = "ETX_766_WORKFLOWS";
 const STORAGE_STATS = "ETX_766_DAILY_STATS";
 const STORAGE_RECORDING_SESSION = "ETX_766_RECORDING_SESSION";
-const STORAGE_SOFTWARE_BUTTONS = "ETX_766_SOFTWARE_BUTTONS";
 const STORAGE_DOSSIER_STATES = "ETX_766_DOSSIER_STATES";
+
+const LEGACY_SEED_CODES = ["BKHCN_ONLINE", "BKHCN_TRA_KQ", "BKHCN_BO_SUNG"];
+const LEGACY_DEFAULT_RECORDED_AT = "2026-12-08T00:00:00.000Z";
 
 const SOURCE_PRIORITY = {
   auto_click: 4,
@@ -19,31 +21,18 @@ const SOURCE_PRIORITY = {
 };
 const TERMINAL_STATUS_CODES = new Set([3, 7, 8, 10]);
 
-function mergeButtonPool(existing, incoming) {
-  const byKey = new Map();
-  (existing || []).forEach((s) => {
-    if (!s) return;
-    const key = `${s.statusCode || 2}::${(s.targetText || s.actionName || "").toLowerCase().trim()}`;
-    byKey.set(key, { ...s });
+function stripLegacySeededWorkflows(workflowsMap) {
+  const cleaned = { ...(workflowsMap || {}) };
+  if (
+    cleaned["2.000815"] &&
+    cleaned["2.000815"].recordedAt === LEGACY_DEFAULT_RECORDED_AT
+  ) {
+    delete cleaned["2.000815"];
+  }
+  LEGACY_SEED_CODES.forEach((code) => {
+    delete cleaned[code];
   });
-  (incoming || []).forEach((s) => {
-    if (!s) return;
-    const key = `${s.statusCode || 2}::${(s.targetText || s.actionName || "").toLowerCase().trim()}`;
-    byKey.set(key, { ...s });
-  });
-  return Array.from(byKey.values()).map((s, idx) => ({ ...s, order: idx + 1 }));
-}
-
-async function syncButtonsFromWorkflows(workflowsMap) {
-  const store = await chrome.storage.local.get(STORAGE_SOFTWARE_BUTTONS);
-  const pools = store[STORAGE_SOFTWARE_BUTTONS] || {};
-  Object.values(workflowsMap || {}).forEach((wf) => {
-    if (!wf || !Array.isArray(wf.steps) || wf.steps.length === 0) return;
-    const swId = (wf.softwareId || "danang-motcua").trim();
-    pools[swId] = mergeButtonPool(pools[swId], wf.steps);
-  });
-  await chrome.storage.local.set({ [STORAGE_SOFTWARE_BUTTONS]: pools });
-  return pools;
+  return cleaned;
 }
 
 function getInitialStats() {
@@ -132,13 +121,9 @@ chrome.runtime.onInstalled.addListener(async () => {
     STORAGE_WORKFLOWS,
     STORAGE_STATS,
   ]);
-  const existing = data[STORAGE_WORKFLOWS] || {};
-  const defaults = typeof DEFAULT_WORKFLOWS !== "undefined"
-    ? DEFAULT_WORKFLOWS
-    : {};
-  const merged = { ...defaults, ...existing };
-  await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: merged });
-  await syncButtonsFromWorkflows(merged);
+  const cleaned = stripLegacySeededWorkflows(data[STORAGE_WORKFLOWS]);
+  await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: cleaned });
+  await chrome.storage.local.remove("ETX_766_SOFTWARE_BUTTONS");
   if (!data[STORAGE_STATS]) {
     await chrome.storage.local.set({ [STORAGE_STATS]: getInitialStats() });
   }
@@ -158,6 +143,9 @@ if (typeof chrome !== "undefined" && chrome.alarms && chrome.alarms.onAlarm) {
     if (typeof pullOfficerOverviewFromBackend === "function") {
       await pullOfficerOverviewFromBackend();
     }
+    if (typeof refreshOnlySelectedWorkflows === "function") {
+      await refreshOnlySelectedWorkflows();
+    }
   });
 }
 
@@ -174,22 +162,8 @@ async function handleSaveWorkflow(workflow, sendResponse) {
     [STORAGE_WORKFLOWS]: current,
     [STORAGE_RECORDING_SESSION]: { isActive: false },
   });
-  await syncButtonsFromWorkflows({ [workflow.procedureCode]: workflow });
   const jsonString = JSON.stringify(workflow, null, 2);
   sendResponse({ success: true, jsonString });
-}
-
-async function handleGetSoftwareButtons(sendResponse) {
-  const data = await chrome.storage.local.get([
-    STORAGE_SOFTWARE_BUTTONS,
-    STORAGE_WORKFLOWS,
-  ]);
-  let pools = data[STORAGE_SOFTWARE_BUTTONS] || {};
-  const workflows = data[STORAGE_WORKFLOWS] || {};
-  if (Object.keys(pools).length === 0 && Object.keys(workflows).length > 0) {
-    pools = await syncButtonsFromWorkflows(workflows);
-  }
-  sendResponse({ success: true, pools });
 }
 
 async function handleStartRecording(msg, sendResponse) {
@@ -276,7 +250,6 @@ async function handleImportWorkflows(jsonString, sendResponse) {
     const data = await chrome.storage.local.get(STORAGE_WORKFLOWS);
     const merged = { ...(data[STORAGE_WORKFLOWS] || {}), ...workflowsToImport };
     await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: merged });
-    await syncButtonsFromWorkflows(workflowsToImport);
     const count = Object.keys(workflowsToImport).length;
     sendResponse({ success: true, importedCount: count });
   } catch (err) {
@@ -287,12 +260,12 @@ async function handleImportWorkflows(jsonString, sendResponse) {
 async function handleResetData(sendResponse) {
   await chrome.storage.local.set({
     [STORAGE_WORKFLOWS]: {},
-    [STORAGE_SOFTWARE_BUTTONS]: {},
     [STORAGE_DOSSIER_STATES]: {},
     [STORAGE_EVENT_QUEUE]: [],
     [STORAGE_STATS]: getInitialStats(),
     [STORAGE_RECORDING_SESSION]: { isActive: false },
   });
+  await chrome.storage.local.remove("ETX_766_SOFTWARE_BUTTONS");
   sendResponse({ success: true });
 }
 
@@ -304,173 +277,6 @@ async function handleDeleteWorkflow(code, sendResponse) {
     await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: current });
   }
   sendResponse({ success: true, remaining: Object.keys(current).length });
-}
-
-function getPdfStandardWorkflows() {
-  return {
-    BKHCN_ONLINE: {
-      procedureCode: "BKHCN_ONLINE",
-      procedureName: "Tiếp nhận hồ sơ trực tuyến (Theo QĐ Bộ KH&CN)",
-      department: "Bộ phận Một cửa",
-      targetDays: 13,
-      serviceUrl: "https://motcua.mst.gov.vn",
-      urlPattern: "https://motcua.mst.gov.vn",
-      requiredDocuments: [
-        "Đơn đăng ký sử dụng mã số mã vạch (Mẫu 12 NĐ 13/2022/NĐ-CP)",
-        "Bản sao GCN ĐKKD / Quyết định thành lập",
-        "Biên lai/chứng từ nộp lệ phí",
-      ],
-      steps: [
-        {
-          order: 1,
-          actionName: "Menu [Hồ sơ chờ tiếp nhận] -> [Mới đăng ký]",
-          statusCode: 1,
-          targetText: "Hồ sơ chờ tiếp nhận",
-          targetTag: "a",
-          selector: "a:contains('Hồ sơ chờ tiếp nhận')",
-        },
-        {
-          order: 2,
-          actionName: "Nút ba chấm -> [Tiếp nhận hồ sơ]",
-          statusCode: 2,
-          targetText: "Tiếp nhận hồ sơ",
-          targetTag: "button",
-          selector: "button:contains('Tiếp nhận hồ sơ')",
-          requiresScan: true,
-        },
-        {
-          order: 3,
-          actionName: "Nhấn nút [Kiểm tra danh tính số]",
-          statusCode: 2,
-          targetText: "Kiểm tra danh tính số",
-          targetTag: "button",
-          selector: "button:contains('Kiểm tra danh tính số')",
-        },
-        {
-          order: 4,
-          actionName: "Tab [Thành phần hồ sơ] -> [Chọn tệp tin] (Số hóa)",
-          statusCode: 2,
-          targetText: "Thành phần hồ sơ",
-          targetTag: "div",
-          selector: "[role='tab']:contains('Thành phần hồ sơ')",
-          requiresScan: true,
-        },
-        {
-          order: 5,
-          actionName: "Tab [Lệ phí] -> Kiểm tra & Thu phí trực tuyến",
-          statusCode: 6,
-          targetText: "Lệ phí",
-          targetTag: "div",
-          selector: "[role='tab']:contains('Lệ phí')",
-        },
-        {
-          order: 6,
-          actionName: "Nhấn [Lưu] & [Đồng ý]",
-          statusCode: 2,
-          targetText: "Lưu",
-          targetTag: "button",
-          selector: "button:contains('Lưu')",
-        },
-        {
-          order: 7,
-          actionName: "Nhấn nút [Tiếp nhận]",
-          statusCode: 2,
-          targetText: "Tiếp nhận",
-          targetTag: "button",
-          selector: "button:contains('Tiếp nhận')",
-          requiresScan: true,
-        },
-        {
-          order: 8,
-          actionName: "Nhấn [In phiếu] -> Ký số phiếu tiếp nhận/hẹn trả",
-          statusCode: 2,
-          targetText: "In phiếu",
-          targetTag: "button",
-          selector: "button:contains('In phiếu')",
-        },
-      ],
-    },
-    BKHCN_TRA_KQ: {
-      procedureCode: "BKHCN_TRA_KQ",
-      procedureName: "Xử lý, Số hóa kho dữ liệu & Trả kết quả",
-      department: "Bộ phận Một cửa",
-      targetDays: 1,
-      requiredDocuments: [
-        "File kết quả giải quyết TTHC điện tử có chữ ký số Lãnh đạo",
-      ],
-      steps: [
-        {
-          order: 1,
-          actionName: "Menu [Hồ sơ chờ trả kết quả] (Mã 9)",
-          statusCode: 9,
-          targetText: "Hồ sơ chờ trả kết quả",
-          targetTag: "a",
-          selector: "a:contains('Hồ sơ chờ trả kết quả')",
-        },
-        {
-          order: 2,
-          actionName: "Kiểm tra file kết quả ký số Lãnh đạo",
-          statusCode: 9,
-          targetText: "Kết quả xử lý",
-          targetTag: "div",
-          selector: "div:contains('Kết quả xử lý')",
-          requiresSignedResult: true,
-        },
-        {
-          order: 3,
-          actionName: "Nhấn [Lưu vào kho] dữ liệu điện tử công dân",
-          statusCode: 10,
-          targetText: "Lưu vào kho",
-          targetTag: "button",
-          selector: "button:contains('Lưu vào kho')",
-        },
-        {
-          order: 4,
-          actionName: "Nhấn [Kết thúc] -> [Đồng ý] để Trả kết quả",
-          statusCode: 10,
-          targetText: "Kết thúc",
-          targetTag: "button",
-          selector: "button:contains('Kết thúc')",
-          requiresSignedResult: true,
-        },
-      ],
-    },
-    BKHCN_BO_SUNG: {
-      procedureCode: "BKHCN_BO_SUNG",
-      procedureName: "Yêu cầu bổ sung hồ sơ (Kiểm soát 1 lần duy nhất)",
-      department: "Bộ phận Một cửa",
-      targetDays: 1,
-      requiredDocuments: ["Văn bản thông báo yêu cầu bổ sung giấy tờ"],
-      steps: [
-        {
-          order: 1,
-          actionName: "Nút ba chấm -> [Yêu cầu bổ sung]",
-          statusCode: 5,
-          targetText: "Yêu cầu bổ sung",
-          targetTag: "button",
-          selector: "button:contains('Yêu cầu bổ sung')",
-          blockSecondSupplement: true,
-        },
-        {
-          order: 2,
-          actionName: "Nhập Lý do, Nội dung & Tải tệp thông báo -> [Đồng ý]",
-          statusCode: 5,
-          targetText: "Đồng ý",
-          targetTag: "button",
-          selector: "button:contains('Đồng ý')",
-          blockSecondSupplement: true,
-        },
-      ],
-    },
-  };
-}
-
-async function handleLoadPdfWorkflows(sendResponse) {
-  const stdWorkflows = getPdfStandardWorkflows();
-  const data = await chrome.storage.local.get(STORAGE_WORKFLOWS);
-  const merged = { ...(data[STORAGE_WORKFLOWS] || {}), ...stdWorkflows };
-  await chrome.storage.local.set({ [STORAGE_WORKFLOWS]: merged });
-  sendResponse({ success: true, count: Object.keys(stdWorkflows).length });
 }
 
 async function handleGetStats(sendResponse) {
@@ -843,6 +649,9 @@ async function handleSyncFromBackend(syncUrl, sendResponse) {
   const pullRes = typeof pullOfficerOverviewFromBackend === "function"
     ? await pullOfficerOverviewFromBackend(syncUrl)
     : { pulled: false };
+  if (typeof refreshOnlySelectedWorkflows === "function") {
+    await refreshOnlySelectedWorkflows(syncUrl);
+  }
   sendResponse({
     success: !flushRes.error && !pullRes.error,
     ...flushRes,
@@ -852,13 +661,54 @@ async function handleSyncFromBackend(syncUrl, sendResponse) {
   });
 }
 
+async function handleFlagSyncSuspect(payload, sendResponse) {
+  const id = String((payload && payload.dossierId) || "").trim();
+  const reason = String(
+    (payload && payload.reason) ||
+      "Cán bộ đã xử lý xong nhưng nghi treo đồng bộ DVCQG"
+  ).trim();
+  if (!id) {
+    sendResponse({ success: false, error: "missing_dossier_id" });
+    return;
+  }
+  const store = await chrome.storage.local.get([
+    STORAGE_DOSSIER_STATES,
+    STORAGE_OFFICER_INFO,
+  ]);
+  const states = store[STORAGE_DOSSIER_STATES] || {};
+  const officerInfo = store[STORAGE_OFFICER_INFO] || {};
+  const rec = states[id];
+  if (rec) {
+    rec.syncStatus = "suspected_unsynced";
+    rec.syncSuspectReason = reason;
+    rec.updatedAt = new Date().toISOString();
+    states[id] = rec;
+    await chrome.storage.local.set({ [STORAGE_DOSSIER_STATES]: states });
+  }
+  const evt = createDossierEvent({
+    dossierCode: id,
+    procedureCode: (rec && rec.procedureCode) || "",
+    softwareId: (rec && rec.softwareId) || "btp-hotich",
+    officerId: officerInfo.name || "can-bo-mot-cua",
+    fromStatus: (rec && rec.currentStatus) || 9,
+    toStatus: (rec && rec.currentStatus) || 10,
+    actionLabel: "Đánh dấu nghi treo đồng bộ DVCQG",
+    source: "manual_officer",
+    hasFee: rec ? rec.hasFee !== false : true,
+    paymentStatus: (rec && rec.paymentStatus) || "unpaid",
+    digitizedCount: (rec && rec.digitizedCount) || 0,
+    hasSignedResult: Boolean(rec && rec.hasSignedResult),
+    savedToRepo: Boolean(rec && rec.savedToRepo),
+    syncStatus: "suspected_unsynced",
+    syncSuspectReason: reason,
+  });
+  await enqueueCreatedEvents([evt]);
+  sendResponse({ success: true, dossierId: id });
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === "GET_WORKFLOWS") {
     handleGetWorkflows(sendResponse);
-    return true;
-  }
-  if (message.action === "GET_SOFTWARE_BUTTONS") {
-    handleGetSoftwareButtons(sendResponse);
     return true;
   }
   if (message.action === "SAVE_WORKFLOW") {
@@ -867,10 +717,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "DELETE_WORKFLOW") {
     handleDeleteWorkflow(message.code, sendResponse);
-    return true;
-  }
-  if (message.action === "LOAD_PDF_WORKFLOWS") {
-    handleLoadPdfWorkflows(sendResponse);
     return true;
   }
   if (message.action === "START_RECORDING") {
@@ -936,6 +782,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "SYNC_FROM_BACKEND") {
     handleSyncFromBackend(message.syncUrl, sendResponse);
+    return true;
+  }
+  if (message.action === "FETCH_SERVER_WORKFLOW_CATALOG") {
+    fetchAvailableWorkflowCatalog(message.baseUrl).then(sendResponse);
+    return true;
+  }
+  if (message.action === "DOWNLOAD_SELECTED_WORKFLOWS") {
+    downloadSelectedWorkflowsFromBackend(message.codes, message.baseUrl).then(
+      async (res) => {
+        if (res && res.success) {
+          const data = await chrome.storage.local.get(STORAGE_WORKFLOWS);
+          await syncButtonsFromWorkflows(data[STORAGE_WORKFLOWS] || {});
+        }
+        sendResponse(res);
+      }
+    );
+    return true;
+  }
+  if (message.action === "FLAG_SYNC_SUSPECT") {
+    handleFlagSyncSuspect(message.data, sendResponse);
     return true;
   }
   if (message.action === "ACTIVATE_DEVICE") {

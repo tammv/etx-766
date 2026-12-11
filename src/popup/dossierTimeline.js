@@ -81,6 +81,12 @@ function renderDossierTimelineCards(dossierStates) {
           : `⏳ Còn ${d.hoursToDue}h`)
       : "";
     const holder = d.currentAssignee || "Cán bộ Một cửa";
+    const syncBadge = d.syncStatus === "suspected_unsynced"
+      ? `<span style="background:#fee2e2;color:#b91c1c;padding:1px 5px;border-radius:4px;font-size:9.5px;font-weight:700;margin-left:4px;">⚠️ Treo đồng bộ</span>`
+      : "";
+    const flagBtn = d.syncStatus === "suspected_unsynced"
+      ? ""
+      : `<button type="button" class="btn-flag-sync-suspect" data-dossier-id="${d.dossierId}" style="margin-top:4px;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;border-radius:4px;padding:2px 6px;font-size:10px;font-weight:600;cursor:pointer;">⚠️ Báo đã xong nhưng treo đồng bộ DVCQG</button>`;
     return `
       <details style="background:#ffffff;border:1px solid #cbd5e1;` +
         `border-radius:5px;padding:5px 7px;margin-bottom:5px;">
@@ -88,15 +94,30 @@ function renderDossierTimelineCards(dossierStates) {
           <strong style="color:#0369a1;">${d.dossierId}</strong>
           · <span style="font-weight:700;">Mã ${d.currentStatus}</span>
           ${d.locked ? "🔒" : ""}
-          · Giữ ${d.heldHours || 0}h
+          · Giữ ${d.heldHours || 0}h${syncBadge}
         </summary>
         <div style="font-size:10.5px;color:#475569;margin:4px 0;">
           Đang giữ: <strong>${holder}</strong> | ${payLabel}
           ${dueLabel ? ` | <strong>${dueLabel}</strong>` : ""}
         </div>
+        ${flagBtn}
         <div style="margin-top:4px;">${buildTimelineHtml(d.timeline)}</div>
       </details>`;
   }).join("");
+  box.querySelectorAll(".btn-flag-sync-suspect").forEach((btn) => {
+    btn.onclick = () => {
+      const id = btn.getAttribute("data-dossier-id");
+      const reason = prompt(
+        `Ghi chú lỗi treo đồng bộ cho hồ sơ ${id}:`,
+        "Đã xử lý/đính kèm KQĐT trên phần mềm nhưng DVCQG chưa đồng bộ"
+      );
+      if (reason === null) return;
+      chrome.runtime.sendMessage(
+        { action: "FLAG_SYNC_SUSPECT", data: { dossierId: id, reason } },
+        () => refreshDossierTimelinePanel()
+      );
+    };
+  });
 }
 
 function refreshDossierTimelinePanel() {
@@ -259,10 +280,168 @@ function setupDeviceActivation() {
   };
 }
 
+function buildLocalFallbackWorkflow(proc) {
+  return {
+    procedureCode: proc.code,
+    procedureName: proc.name,
+    softwareId: proc.softwareId || "danang-motcua",
+    workingDayLimit: proc.workingDayLimit || 5,
+    hasFee: proc.hasFee !== false,
+    resultIsDocument: proc.resultIsDocument !== false,
+    mainFlow: proc.mainFlow || [1, 2, 4, 9, 10],
+    steps: [
+      { order: 1, actionName: "Tiếp nhận & kiểm tra scan", statusCode: 2, targetText: "Tiếp nhận", requiresScan: true },
+      ...(proc.hasFee !== false
+        ? [{ order: 2, actionName: "Thanh toán trực tuyến QR", statusCode: 6, targetText: "Thanh toán" }]
+        : []),
+      { order: proc.hasFee !== false ? 3 : 2, actionName: "Trả kết quả ký số & Lưu kho", statusCode: 10, targetText: "Trả kết quả", requiresSignedResult: true },
+    ],
+  };
+}
+
+function setupSelectiveServiceDownloader() {
+  const details = document.getElementById("my-services-details");
+  const listEl = document.getElementById("svc-download-list");
+  const searchEl = document.getElementById("svc-download-search");
+  const btnDownload = document.getElementById("btn-download-selected-svcs");
+  const btnRefresh = document.getElementById("btn-refresh-svc-catalog");
+  const msgEl = document.getElementById("svc-download-msg");
+  const countBadge = document.getElementById("lbl-selected-svc-count");
+  if (!listEl || !btnDownload) return;
+
+  let catalogItems = [];
+  let downloadedSet = new Set();
+
+  const updateBadge = () => {
+    if (countBadge) countBadge.innerText = `${downloadedSet.size} đã tải`;
+  };
+
+  const renderList = () => {
+    const q = (searchEl ? searchEl.value : "").trim().toLowerCase();
+    const filtered = catalogItems.filter((item) =>
+      !q ||
+      item.code.toLowerCase().includes(q) ||
+      item.name.toLowerCase().includes(q)
+    );
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div style="color:#64748b;padding:4px;">Không tìm thấy dịch vụ phù hợp.</div>`;
+      return;
+    }
+    listEl.innerHTML = filtered.map((item) => {
+      const checked = downloadedSet.has(item.code) ? "checked" : "";
+      const feeTag = item.hasFee
+        ? `<span style="background:#fef3c7;color:#92400e;padding:0 4px;border-radius:3px;font-size:9.5px;">Thu phí</span>`
+        : `<span style="background:#e0f2fe;color:#0369a1;padding:0 4px;border-radius:3px;font-size:9.5px;">Miễn phí</span>`;
+      const doneTag = downloadedSet.has(item.code)
+        ? `<span style="color:#15803d;font-size:9.5px;font-weight:700;">✓</span>`
+        : "";
+      return `
+        <label style="display:flex;align-items:flex-start;gap:6px;padding:4px 2px;border-bottom:1px solid #f1f5f9;cursor:pointer;">
+          <input type="checkbox" class="svc-pick-cb" value="${item.code}" ${checked} style="margin-top:2px;" />
+          <div style="flex:1;line-height:1.3;">
+            <div><strong>${item.code}</strong> ${feeTag} ${doneTag}</div>
+            <div style="color:#334155;font-size:10.5px;">${item.name}</div>
+          </div>
+        </label>`;
+    }).join("");
+  };
+
+  const loadCatalog = () => {
+    chrome.storage.local.get("ETX_766_WORKFLOWS", (store) => {
+      downloadedSet = new Set(Object.keys((store && store.ETX_766_WORKFLOWS) || {}));
+      updateBadge();
+      chrome.runtime.sendMessage({ action: "FETCH_SERVER_WORKFLOW_CATALOG" }, (res) => {
+        const byCode = new Map();
+        const serverWfs = (res && res.workflows) || {};
+        Object.values(serverWfs).forEach((wf) => {
+          byCode.set(wf.procedureCode, {
+            code: wf.procedureCode,
+            name: wf.procedureName || wf.procedureCode,
+            hasFee: wf.hasFee !== false,
+            fromServer: true,
+          });
+        });
+        const localProcs = window.DANANG_WARD_PROCEDURES || [];
+        localProcs.forEach((p) => {
+          if (!byCode.has(p.code)) {
+            byCode.set(p.code, {
+              code: p.code,
+              name: p.name,
+              hasFee: p.hasFee !== false,
+              fromServer: false,
+              proc: p,
+            });
+          }
+        });
+        catalogItems = Array.from(byCode.values()).sort((a, b) =>
+          (b.fromServer ? 1 : 0) - (a.fromServer ? 1 : 0) ||
+          (b.hasFee ? 1 : 0) - (a.hasFee ? 1 : 0)
+        );
+        renderList();
+      });
+    });
+  };
+
+  if (details) {
+    details.addEventListener("toggle", () => {
+      if (details.open && catalogItems.length === 0) loadCatalog();
+    });
+  }
+  if (searchEl) searchEl.oninput = renderList;
+  if (btnRefresh) btnRefresh.onclick = loadCatalog;
+
+  chrome.storage.local.get("ETX_766_WORKFLOWS", (store) => {
+    downloadedSet = new Set(Object.keys((store && store.ETX_766_WORKFLOWS) || {}));
+    updateBadge();
+  });
+
+  btnDownload.onclick = () => {
+    const checkedCodes = Array.from(
+      listEl.querySelectorAll(".svc-pick-cb:checked")
+    ).map((el) => el.value);
+    if (checkedCodes.length === 0) {
+      if (msgEl) msgEl.innerHTML = `<span style="color:#b91c1c;">Vui lòng tích chọn ít nhất 1 dịch vụ bạn phụ trách!</span>`;
+      return;
+    }
+    const serverCodes = checkedCodes.filter((c) => {
+      const found = catalogItems.find((i) => i.code === c);
+      return found && found.fromServer;
+    });
+    const localOnly = checkedCodes
+      .map((c) => catalogItems.find((i) => i.code === c))
+      .filter((i) => i && !i.fromServer && i.proc);
+
+    const finishLocal = async (serverCount) => {
+      if (localOnly.length > 0) {
+        const st = await chrome.storage.local.get(["ETX_766_WORKFLOWS", "ETX_766_SELECTED_PROCEDURES"]);
+        const wfMap = st.ETX_766_WORKFLOWS || {};
+        localOnly.forEach((item) => {
+          wfMap[item.code] = buildLocalFallbackWorkflow(item.proc);
+        });
+        const sel = Array.from(new Set([...(st.ETX_766_SELECTED_PROCEDURES || []), ...checkedCodes]));
+        await chrome.storage.local.set({ ETX_766_WORKFLOWS: wfMap, ETX_766_SELECTED_PROCEDURES: sel });
+      }
+      const total = serverCount + localOnly.length;
+      if (msgEl) msgEl.innerHTML = `<span style="color:#15803d;">✅ Đã tải ${total} dịch vụ đã chọn (không tải dịch vụ thừa)!</span>`;
+      loadCatalog();
+    };
+
+    if (serverCodes.length > 0) {
+      chrome.runtime.sendMessage(
+        { action: "DOWNLOAD_SELECTED_WORKFLOWS", codes: serverCodes },
+        (res) => finishLocal((res && res.count) || 0)
+      );
+    } else {
+      finishLocal(0);
+    }
+  };
+}
+
 function initDossierTimeline() {
   refreshDossierTimelinePanel();
   setupEventQueueSync();
   setupDeviceActivation();
+  setupSelectiveServiceDownloader();
   chrome.runtime.sendMessage({ action: "SYNC_FROM_BACKEND" }, (res) => {
     if (res && res.pulled) {
       refreshDossierTimelinePanel();

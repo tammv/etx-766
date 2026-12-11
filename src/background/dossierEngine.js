@@ -38,6 +38,14 @@ function createDossierEvent(params) {
       ? "not_applicable"
       : (params.paymentStatus || "unpaid"),
     digitizedCount: Number(params.digitizedCount) || 0,
+    hasSignedResult: Boolean(
+      params.hasSignedResult || (params.kpiFlags && params.kpiFlags.hasSignedResult)
+    ),
+    savedToRepo: Boolean(
+      params.savedToRepo || (params.kpiFlags && params.kpiFlags.savedToRepo)
+    ),
+    syncStatus: params.syncStatus || "ok",
+    syncSuspectReason: params.syncSuspectReason || "",
     kpiFlags: {
       ...(params.kpiFlags || {}),
       feeExempt: isFeeFree,
@@ -90,6 +98,16 @@ function syncDossierMetadata(record, payload, statusCode, nowIso) {
       record.digitizedCount || 0,
       Number(payload.digitizedCount)
     );
+  }
+  if (payload.hasSignedResult || (payload.kpiFlags && payload.kpiFlags.hasSignedResult)) {
+    record.hasSignedResult = true;
+  }
+  if (payload.savedToRepo || (payload.kpiFlags && payload.kpiFlags.savedToRepo)) {
+    record.savedToRepo = true;
+  }
+  if (payload.syncStatus) {
+    record.syncStatus = payload.syncStatus;
+    record.syncSuspectReason = payload.syncSuspectReason || "";
   }
   if (statusCode === 5) {
     record.supplementCount = (record.supplementCount || 0) + 1;
@@ -157,6 +175,83 @@ async function activateDeviceOnBackend(baseUrl, activationCode) {
   await flushEventQueue(eventsUrl, body.deviceKey);
   await pullOfficerOverviewFromBackend(cleanBase, body.deviceKey);
   return { success: true, auth };
+}
+
+async function resolveWorkflowBaseAndUnit(overrideBaseUrl) {
+  const store = await chrome.storage.local.get([
+    STORAGE_DEVICE_AUTH,
+    "ETX_766_CONFIG",
+  ]);
+  const auth = store[STORAGE_DEVICE_AUTH] || {};
+  const cfg = store.ETX_766_CONFIG || {};
+  const base = normalizeExt766BaseUrl(
+    overrideBaseUrl || auth.apiBaseUrl || cfg.backendSyncUrl
+  );
+  return { base, unitId: auth.unitId || "nhs" };
+}
+
+async function fetchAvailableWorkflowCatalog(overrideBaseUrl) {
+  try {
+    const { base, unitId } = await resolveWorkflowBaseAndUnit(overrideBaseUrl);
+    const resp = await fetch(
+      `${base}/workflows?unit=${encodeURIComponent(unitId)}`
+    );
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const body = await resp.json().catch(() => ({}));
+    return {
+      success: true,
+      workflows: (body && body.workflows) || {},
+    };
+  } catch (err) {
+    return { success: false, workflows: {}, error: err.message };
+  }
+}
+
+async function downloadSelectedWorkflowsFromBackend(codes, overrideBaseUrl) {
+  const cleanCodes = Array.from(
+    new Set((Array.isArray(codes) ? codes : []).map((c) => String(c).trim()).filter(Boolean))
+  );
+  if (cleanCodes.length === 0) {
+    return { success: false, count: 0, error: "Chưa chọn dịch vụ nào" };
+  }
+  try {
+    const { base, unitId } = await resolveWorkflowBaseAndUnit(overrideBaseUrl);
+    const qs = `unit=${encodeURIComponent(unitId)}&codes=${encodeURIComponent(cleanCodes.join(","))}`;
+    const resp = await fetch(`${base}/workflows?${qs}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const body = await resp.json().catch(() => ({}));
+    const remote = (body && body.workflows) || {};
+    const store = await chrome.storage.local.get([
+      "ETX_766_WORKFLOWS",
+      "ETX_766_SELECTED_PROCEDURES",
+    ]);
+    const local = store.ETX_766_WORKFLOWS || {};
+    const merged = { ...local, ...remote };
+    const prevSel = Array.isArray(store.ETX_766_SELECTED_PROCEDURES)
+      ? store.ETX_766_SELECTED_PROCEDURES
+      : [];
+    const nextSel = Array.from(new Set([...prevSel, ...Object.keys(remote)]));
+    await chrome.storage.local.set({
+      ETX_766_WORKFLOWS: merged,
+      ETX_766_SELECTED_PROCEDURES: nextSel,
+    });
+    return {
+      success: true,
+      count: Object.keys(remote).length,
+      downloadedCodes: Object.keys(remote),
+    };
+  } catch (err) {
+    return { success: false, count: 0, error: err.message };
+  }
+}
+
+async function refreshOnlySelectedWorkflows(overrideBaseUrl) {
+  const store = await chrome.storage.local.get("ETX_766_SELECTED_PROCEDURES");
+  const selected = Array.isArray(store.ETX_766_SELECTED_PROCEDURES)
+    ? store.ETX_766_SELECTED_PROCEDURES
+    : [];
+  if (selected.length === 0) return { skipped: true, count: 0 };
+  return downloadSelectedWorkflowsFromBackend(selected, overrideBaseUrl);
 }
 
 function buildDossierRecordFromRemote(d) {

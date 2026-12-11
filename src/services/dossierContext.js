@@ -158,6 +158,13 @@ function extractDossierContext(currentWorkflows) {
       typeof window.PreflightValidator.detectIdentityLookupState === "function" &&
       window.PreflightValidator.detectIdentityLookupState().done
   );
+  const digState =
+    window.PreflightValidator &&
+    typeof window.PreflightValidator.detectDigitizationState === "function"
+      ? window.PreflightValidator.detectDigitizationState()
+      : null;
+  const hasSignedResult = Boolean(digState && digState.hasResultFile);
+  const savedToRepo = Boolean(digState && digState.repoDone);
   return {
     procedureCode,
     softwareId: (wf && wf.softwareId) || "btp-hotich",
@@ -168,6 +175,8 @@ function extractDossierContext(currentWorkflows) {
     feeAmount,
     paymentStatus,
     digitizedCount,
+    hasSignedResult,
+    savedToRepo,
     csdlChecked,
     officerName,
   };

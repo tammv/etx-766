@@ -16,18 +16,21 @@
           <span class="header-sub">Hệ thống Đào tạo & Giám sát Tiền kiểm</span>
         </div>
       </div>
-      <span class="badge-status">● Giám sát ON</span>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button id="btn-toggle-tech-mode" type="button" title="Bật/tắt chế độ Kỹ thuật (ghi kịch bản)" style="background:rgba(255,255,255,0.16);color:#fff;border:1px solid rgba(255,255,255,0.35);border-radius:10px;padding:2px 7px;font-size:10px;cursor:pointer;">🔧 Kỹ thuật</button>
+        <span class="badge-status">● Giám sát ON</span>
+      </div>
     </header>
 
-    <!-- Navigation Tabs: Thao tác & Cấu hình LÊN ĐẦU TIÊN -->
+    <!-- Navigation Tabs: Mặc định mở Theo dõi cho Cán bộ Một cửa -->
     <nav class="nav-tabs">
-      <button class="tab-btn active" data-tab="tab-workflow">⚙️ Thao tác & Cấu hình</button>
+      <button class="tab-btn active" data-tab="tab-dashboard">📊 Theo dõi</button>
       <button class="tab-btn" data-tab="tab-scoring">🎯 Chấm điểm & Hướng dẫn</button>
-      <button class="tab-btn" data-tab="tab-dashboard">📊 Theo dõi</button>
+      <button class="tab-btn" id="tab-btn-workflow" data-tab="tab-workflow" style="display:none;">⚙️ Cấu hình</button>
     </nav>
 
-    <!-- TAB 1 (MẶC ĐỊNH ĐẦU TIÊN): THAO TÁC & CẤU HÌNH -->
-    <section id="tab-workflow" class="tab-content active">
+    <!-- TAB CẤU HÌNH (CHỈ HIỆN KHI BẬT CHẾ ĐỘ KỸ THUẬT) -->
+    <section id="tab-workflow" class="tab-content">
       <div class="config-card">
         <h4 style="margin:0 0 8px;color:#003366;font-size:12.5px;">1. Tạo Kịch bản Thủ tục</h4>
         <div class="proc-picker-box">
@@ -110,7 +113,6 @@
             </div>
           </div>
         </div>
-        <div id="shared-buttons-box" class="shared-btn-box"></div>
         <div class="recorder-actions">
           <button id="btn-start-record" class="btn btn-record">🔴 Bắt đầu Ghi thao tác</button>
           <button id="btn-stop-record" class="btn btn-success" style="display:none;width:100%;">
@@ -170,9 +172,6 @@
           <h4 style="margin:0;color:#003366;font-size:12.5px;">3. Danh sách Thủ tục đã nạp</h4>
           <button id="btn-reset-data" class="btn btn-danger-sm" title="Xóa toàn bộ kịch bản và số liệu">Đặt lại tất cả</button>
         </div>
-        <button id="btn-load-pdf-samples" class="btn btn-secondary" style="font-size:11px;margin-bottom:8px;width:100%;background:#e0f2fe;color:#0369a1;border:1px solid #bae6fd;font-weight:600;">
-          ⚡ Nạp 03 Kịch bản mẫu Một cửa (Bộ KH&CN chuẩn PDF)
-        </button>
         <div id="workflow-list" class="workflow-summary-list">
           <!-- Rendered dynamically -->
         </div>
@@ -253,8 +252,8 @@
       </div>
     </section>
 
-    <!-- TAB 3: THEO DÕI KẾT QUẢ & TIẾN ĐỘ -->
-    <section id="tab-dashboard" class="tab-content">
+    <!-- TAB 3: THEO DÕI KẾT QUẢ & TIẾN ĐỘ (MẶC ĐỊNH CHO CÁN BỘ) -->
+    <section id="tab-dashboard" class="tab-content active">
       <div class="score-card">
         <div class="score-label">ĐIỂM PHỤC VỤ NGƯỜI DÂN HÔM NAY (766)</div>
         <div class="score-val"><span id="lbl-score">--</span><span class="score-max">/86 đ</span></div>
@@ -324,9 +323,34 @@
             <option value="prod">Production Đà Nẵng (hccd.danang.gov.vn)</option>
             <option value="custom">Tùy chỉnh...</option>
           </select>
+          <select id="guard-mode-select" style="width:100%;box-sizing:border-box;margin-top:4px;padding:4px 6px;font-size:10.5px;border:1px solid #cbd5e1;border-radius:4px;">
+            <option value="soft">🟢 Nhắc nhẹ không chặn (Khuyên dùng khi quầy đông)</option>
+            <option value="strict">🛡️ Tiền kiểm chặn chặt (Yêu cầu xác nhận)</option>
+          </select>
           <input type="text" id="backend-sync-url" value="http://localhost:3000/api/ext766/events" placeholder="Địa chỉ máy chủ phường" style="width:100%;box-sizing:border-box;margin-top:4px;padding:4px 6px;font-size:10.5px;border:1px solid #cbd5e1;border-radius:4px;" />
         </details>
         <div id="sync-queue-msg" style="margin-top:3px;"></div>
+      </div>
+
+      <!-- KHUNG CHỌN DỊCH VỤ PHỤ TRÁCH ĐỂ TẢI VỀ (KHÔNG TẢI DỊCH VỤ KHÔNG CẦN) -->
+      <div class="config-card" style="margin-top:10px;background:#f0fdf4;border:1px solid #bbf7d0;">
+        <details id="my-services-details">
+          <summary style="font-size:12px;font-weight:700;color:#166534;cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
+            <span>📥 Chọn dịch vụ phụ trách để tải kịch bản</span>
+            <span id="lbl-selected-svc-count" style="font-size:10px;background:#dcfce7;color:#166534;padding:1px 6px;border-radius:8px;">0 đã tải</span>
+          </summary>
+          <div style="margin-top:8px;">
+            <input type="text" id="svc-download-search" placeholder="Tìm mã hoặc tên dịch vụ phụ trách..." style="width:100%;box-sizing:border-box;padding:5px 7px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;margin-bottom:6px;" />
+            <div id="svc-download-list" style="max-height:140px;overflow-y:auto;background:#fff;border:1px solid #e2e8f0;border-radius:4px;padding:4px 6px;font-size:11px;">
+              <div style="color:#64748b;padding:4px;">Bấm mở để tải danh sách dịch vụ...</div>
+            </div>
+            <div style="display:flex;gap:6px;margin-top:6px;">
+              <button id="btn-download-selected-svcs" type="button" class="btn btn-primary" style="flex:1;padding:5px 8px;font-size:11px;">📥 Tải dịch vụ đã chọn</button>
+              <button id="btn-refresh-svc-catalog" type="button" class="btn btn-secondary" style="padding:5px 8px;font-size:11px;">🔄</button>
+            </div>
+            <div id="svc-download-msg" style="font-size:10.5px;margin-top:4px;"></div>
+          </div>
+        </details>
       </div>
 
       <!-- KHUNG CẬP NHẬT HỒ SƠ ĐÃ DUYỆT / ĐÃ TRẢ -->
@@ -377,7 +401,6 @@
   <script src="../utils/danangWardProcedures.js"></script>
   <script src="../services/scoreDiagnostics.js"></script>
   <script src="flowEditor.js"></script>
-  <script src="softwareButtons.js"></script>
   <script src="procedurePicker.js"></script>
   <script src="dossierTimeline.js"></script>
   <script src="officerReport.js"></script>

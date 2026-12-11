@@ -388,6 +388,8 @@ function handleActionSuccess(actionText, dossierId, statusCode) {
     ctx.paymentStatus === "not_applicable";
   const kpiFlags = {
     digitized: (ctx.digitizedCount || 0) > 0,
+    hasSignedResult: Boolean(ctx.hasSignedResult),
+    savedToRepo: Boolean(ctx.savedToRepo),
     paymentOnline: ctx.paymentStatus === "paid" ||
       ctx.paymentStatus === "qr_pending",
     feeExempt: isFeeFree,

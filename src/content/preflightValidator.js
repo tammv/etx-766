@@ -4,7 +4,24 @@
 // 3. So hoa ho so (Scan dau vao, dung o Ket qua xu ly, nut Luu vao kho)
 
 let isBypassingValidation = false;
+let currentGuardMode = "soft";
 const SESSION_MUTE_KEY = "ETX766_MUTED_RULES";
+
+if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+  chrome.storage.local.get("ETX_766_GUARD_MODE", (res) => {
+    if (res && (res.ETX_766_GUARD_MODE === "strict" ||
+        res.ETX_766_GUARD_MODE === "soft")) {
+      currentGuardMode = res.ETX_766_GUARD_MODE;
+    }
+  });
+  if (chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.ETX_766_GUARD_MODE) {
+        currentGuardMode = changes.ETX_766_GUARD_MODE.newValue || "soft";
+      }
+    });
+  }
+}
 const acknowledgedPerScope = new Set();
 const sessionActionFlags = {
   identityChecked: false,
@@ -476,12 +493,121 @@ function checkStepValidity(statusCode, norm, target, proceedFn) {
   return true;
 }
 
+function evaluateCurrentDossierScore(hasFeeFlag) {
+  const idState = detectIdentityLookupState();
+  const payState = detectPaymentStatusState();
+  const digState = detectDigitizationState();
+  const bodyTxt = (document.body.innerText || "").toLowerCase();
+  const isFeeFree =
+    hasFeeFlag === false ||
+    (!payState.hasFeeUi &&
+      (bodyTxt.includes("không thu phí") || bodyTxt.includes("miễn phí")));
+
+  const missingSteps = [];
+  let inputDigScore = 11;
+  if (digState.missingInput || !digState.hasInputFile) {
+    inputDigScore = 0;
+    missingSteps.push("Đính kèm file scan thành phần hồ sơ đầu vào (+11đ)");
+  }
+  let resultDigScore = 11;
+  if (!digState.hasResultFile) {
+    resultDigScore = 0;
+    missingSteps.push("Đính kèm file PDF kết quả có chữ ký số (+11đ)");
+  } else if (!digState.repoDone) {
+    resultDigScore = 5.5;
+    missingSteps.push("Bấm 'Lưu vào kho' dữ liệu điện tử công dân (+5.5đ)");
+  }
+  let paymentScore = 10;
+  if (!isFeeFree && !payState.done) {
+    paymentScore = 0;
+    missingSteps.push("Tạo lệnh Thanh toán trực tuyến QR / DVCQG Mã 6 (+10đ)");
+  }
+  if (!idState.done && (idState.btnIdentity || idState.btnKho)) {
+    missingSteps.push("Bấm 'Kiểm tra danh tính số / Tra cứu CSDL dân cư'");
+  }
+  const total = Math.round(
+    (6 + 18 + 10 + 20 + inputDigScore + resultDigScore + paymentScore) * 100
+  ) / 100;
+  return {
+    total,
+    maxScore: 86,
+    isFeeFree,
+    hasSignedResult: digState.hasResultFile,
+    savedToRepo: digState.repoDone,
+    missingSteps,
+  };
+}
+
+function isTransferOrCompleteAction(statusCode, norm) {
+  return (
+    statusCode === 4 ||
+    statusCode === 9 ||
+    statusCode === 10 ||
+    norm.includes("chuyển lãnh đạo") ||
+    norm.includes("chuyển xử lý") ||
+    norm.includes("trình ký") ||
+    norm.includes("trả kết quả") ||
+    norm.includes("kết thúc") ||
+    norm.includes("hoàn thành")
+  );
+}
+
+function buildScoreToastMessage(actionName, evalRes) {
+  const prefix = `📊 Hồ sơ đang đạt ${evalRes.total}/86 đ trước khi "${actionName.slice(0, 22)}"`;
+  if (evalRes.missingSteps.length === 0) {
+    return `✅ ${prefix} — Đạt chuẩn 100%, sẵn sàng chuyển/hoàn thành!`;
+  }
+  return `⚠️ ${prefix} · Cần bổ sung: ${evalRes.missingSteps.slice(0, 2).join(" | ")}`;
+}
+
+function buildSoftWarnHint(statusCode, norm, actionName) {
+  if (isTransferOrCompleteAction(statusCode, norm)) {
+    const evalRes = evaluateCurrentDossierScore();
+    return buildScoreToastMessage(actionName || norm, evalRes);
+  }
+  if (statusCode === 2 || norm.includes("tiếp nhận")) {
+    return "⚠️ Nhắc nhẹ 766: Kiểm tra đã scan/đính kèm file giấy tờ đầu vào & tra cứu CSDL dân cư.";
+  }
+  if (statusCode === 5 || norm.includes("bổ sung")) {
+    return "⚠️ Nhắc nhẹ 766: Chỉ yêu cầu bổ sung tối đa 01 lần (tránh vi phạm R4b mất điểm tiến độ).";
+  }
+  if (statusCode === 6 || norm.includes("thanh toán") || norm.includes("thu phí")) {
+    return "⚠️ Nhắc nhẹ 766: Ưu tiên tạo mã QR Thanh toán trực tuyến (tránh chọn Tiền mặt).";
+  }
+  return "";
+}
+
 function interceptActionClick(event, actionName, statusCode, resolvedTarget) {
   recordPositiveActionClick(actionName);
   if (isBypassingValidation) return true;
   const norm = actionName.toLowerCase().trim();
   const target = resolvedTarget || event.target;
   if (isNavTabClick(target, norm)) return true;
+
+  if (currentGuardMode === "soft") {
+    const hint = buildSoftWarnHint(statusCode, norm, actionName);
+    if (hint && window.UIOverlay && window.UIOverlay.showNotificationToast) {
+      window.UIOverlay.showNotificationToast(hint);
+    }
+    return true;
+  }
+
+  if (isTransferOrCompleteAction(statusCode, norm) &&
+      !isRuleAcknowledged("SCORE_PRE_TRANSFER", target)) {
+    const evalRes = evaluateCurrentDossierScore();
+    if (evalRes.missingSteps.length > 0 && window.UIOverlay &&
+        window.UIOverlay.showPreflightRemindModal) {
+      window.UIOverlay.showPreflightRemindModal(
+        `📊 Điểm hồ sơ hiện tại: ${evalRes.total}/86 đ`,
+        `Hồ sơ còn thiếu ${Math.round((86 - evalRes.total) * 100) / 100} điểm trước khi "${actionName}". Bạn nên hoàn thiện các bước sau:`,
+        evalRes.missingSteps,
+        wrapProceedWithAck("SCORE_PRE_TRANSFER", target, () => executeBypassedClick(target))
+      );
+      event.preventDefault();
+      event.stopPropagation();
+      return false;
+    }
+  }
 
   const proceedFn = () => executeBypassedClick(target);
   const valid = checkStepValidity(statusCode, norm, target, proceedFn);
@@ -502,5 +628,8 @@ if (typeof window !== "undefined") {
     interceptActionClick,
     recordPositiveActionClick,
     getThreeKpiChecklistStatus,
+    detectIdentityLookupState,
+    detectDigitizationState,
+    evaluateCurrentDossierScore,
   };
 }
