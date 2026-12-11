@@ -462,7 +462,10 @@ function handleActionSuccess(actionText, dossierId, statusCode) {
       ...ctx,
       paymentStatus: isFeeFree ? "not_applicable" : ctx.paymentStatus,
     };
-  } else if (statusCode === 6 || lower.includes("thanh toán")) {
+  } else if (statusCode === 6 || lower.includes("thanh toán") ||
+      lower.includes("xuất hóa đơn") || lower.includes("xuất biên lai")) {
+    const isInvoicePaid = lower.includes("xuất hóa đơn") ||
+      lower.includes("xuất biên lai") || ctx.paymentStatus === "paid";
     eventType = {
       type: "PAYMENT_SUCCESS",
       statusCode: 6,
@@ -472,7 +475,7 @@ function handleActionSuccess(actionText, dossierId, statusCode) {
       actionLabel: actionText,
       kpiFlags: { ...kpiFlags, paymentOnline: true, feeExempt: false },
       ...ctx,
-      paymentStatus: ctx.paymentStatus === "paid" ? "paid" : "qr_pending",
+      paymentStatus: isInvoicePaid ? "paid" : "qr_pending",
     };
   } else if (statusCode === 9 || statusCode === 10 ||
       lower.includes("trả kết quả") || lower.includes("kết thúc")) {

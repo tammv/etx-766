@@ -91,7 +91,9 @@ function recordPositiveActionClick(actionText) {
   if (lower.includes("thêm yêu cầu thanh toán") ||
       lower.includes("yêu cầu thanh toán") || lower.includes("thu phí") ||
       lower.includes("thanh toán bằng mã qr") ||
-      lower.includes("tiếp tục thanh toán")) {
+      lower.includes("tiếp tục thanh toán") ||
+      lower.includes("xuất hóa đơn") ||
+      lower.includes("xuất biên lai")) {
     sessionActionFlags.paymentCreated = true;
   }
 }
