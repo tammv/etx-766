@@ -1,10 +1,10 @@
 // Dossier Extractor Service - Extracts Dossier IDs via selection and context
 
 const DOSSIER_REGEX = new RegExp(
-  "([A-Za-z0-9]+(\\.[A-Za-z0-9]+)?-[0-9]{6}-[0-9]{3,}|" +
-  "[A-Za-z0-9]{2,}\\.[A-Za-z0-9.-]{5,35})",
+  "\\b((?:[0-9]{3}\\.[0-9]{2}\\.[0-9]{2}\\.)?[A-Z][0-9]{2}(?:\\.[0-9A-Z]{2,4})?-[0-9]{6}-[0-9]{3,8})\\b",
   "i"
 );
+const GARBAGE_PATTERN = /[|@<>]|^(select|appbtp|default|button|null|undefined)$/i;
 
 let learnedDossierColIndex = -1;
 let lastActiveDossier = null;
@@ -33,12 +33,10 @@ function initLearnedIndex() {
 
 function cleanDossierText(raw) {
   if (!raw) return "";
-  const match = raw.match(DOSSIER_REGEX);
-  if (match) return match[1].trim();
-  const trimmed = raw.trim();
-  if (trimmed.length >= 6 && trimmed.length <= 40 && !trimmed.includes(" ")) {
-    return trimmed;
-  }
+  const str = String(raw).trim();
+  if (!str || GARBAGE_PATTERN.test(str)) return "";
+  const match = str.match(DOSSIER_REGEX);
+  if (match && match[1]) return match[1].trim();
   return "";
 }
 
@@ -132,6 +130,10 @@ function getLastActiveDossier() {
   return "";
 }
 
+function clearLastActiveDossier() {
+  lastActiveDossier = null;
+}
+
 function extractDossierCode(element, workflows) {
   if (!element) return getLastActiveDossier();
   const row = element.closest("tr, .ant-table-row, .el-table__row");
@@ -215,6 +217,7 @@ if (typeof window !== "undefined") {
     detectDossierFromSelection,
     setLastActiveRow,
     getLastActiveDossier,
+    clearLastActiveDossier,
     saveLearnedColIndex,
     setupGlobalSelectionLearning,
   };

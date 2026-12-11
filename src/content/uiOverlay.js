@@ -564,7 +564,15 @@ function buildKpiRowHtml(item) {
   `;
 }
 
-function showKpiMiniChecklist(statusObj) {
+function hideKpiMiniChecklist() {
+  if (window !== window.top) return;
+  const host = document.getElementById("etx766-shadow-host");
+  if (!host || !host.shadowRoot) return;
+  const box = host.shadowRoot.querySelector("#etx766-kpi-checklist");
+  if (box) box.style.display = "none";
+}
+
+function showKpiMiniChecklist(statusObj, dossierCode) {
   if (window !== window.top || !statusObj) return;
   const root = ensureShadowRoot();
   let box = root.querySelector("#etx766-kpi-checklist");
@@ -578,9 +586,13 @@ function showKpiMiniChecklist(statusObj) {
       "font-family:-apple-system,Segoe UI,sans-serif;overflow:hidden;";
     root.appendChild(box);
   }
+  box.style.display = "block";
   const items = [statusObj.identity, statusObj.payment, statusObj.digitization];
   const passed = items.filter((i) => i.ok).length;
   const badgeCol = passed === 3 ? "#16a34a" : "#d97706";
+  const titleText = dossierCode
+    ? `📋 ${dossierCode}`
+    : "📋 3 Chỉ số 766";
   const bodyHtml = isChecklistCollapsed ? "" : `
     <div style="padding:8px;display:flex;flex-direction:column;gap:5px;">
       ${items.map(buildKpiRowHtml).join("")}
@@ -591,7 +603,7 @@ function showKpiMiniChecklist(statusObj) {
     <div style="background:#003366;color:#fff;padding:7px 10px;display:flex;` +
       `align-items:center;justify-content:space-between;cursor:pointer;" ` +
       `id="etx-kpi-toggle-hdr">
-      <span style="font-size:11.5px;font-weight:700;">📋 3 Chỉ số 766</span>
+      <span style="font-size:11px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px;">${titleText}</span>
       <span style="display:flex;align-items:center;gap:6px;">
         <span style="background:${badgeCol};padding:1px 6px;border-radius:10px;` +
           `font-size:10.5px;font-weight:700;">${passed}/3</span>
@@ -604,7 +616,7 @@ function showKpiMiniChecklist(statusObj) {
   if (hdr) {
     hdr.onclick = () => {
       isChecklistCollapsed = !isChecklistCollapsed;
-      showKpiMiniChecklist(statusObj);
+      showKpiMiniChecklist(statusObj, dossierCode);
     };
   }
 }
@@ -619,6 +631,7 @@ if (typeof window !== "undefined") {
     showTrainingGuideModal,
     showFloatingHud,
     showKpiMiniChecklist,
+    hideKpiMiniChecklist,
     showNotificationToast,
     setHostPointerEvents,
   };

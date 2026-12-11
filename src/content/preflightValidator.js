@@ -29,6 +29,12 @@ const sessionActionFlags = {
   paymentCreated: false,
 };
 
+function resetSessionActionFlags() {
+  sessionActionFlags.identityChecked = false;
+  sessionActionFlags.savedToRepo = false;
+  sessionActionFlags.paymentCreated = false;
+}
+
 function loadMutedRules() {
   try {
     const raw = sessionStorage.getItem(SESSION_MUTE_KEY);
@@ -631,5 +637,6 @@ if (typeof window !== "undefined") {
     detectIdentityLookupState,
     detectDigitizationState,
     evaluateCurrentDossierScore,
+    resetSessionActionFlags,
   };
 }

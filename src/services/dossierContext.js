@@ -129,12 +129,13 @@ function extractDossierCodeFromPage() {
   const sources = [
     window.location.href || "",
     document.title || "",
-    document.body ? (document.body.innerText || "").slice(0, 6000) : "",
+    document.body ? (document.body.innerText || "").slice(0, 8000) : "",
   ];
-  const strictRe = /\b([A-Z]\d{2}\.\d{2}-\d{6}-\d{4,})\b/;
+  const strictRe =
+    /\b((?:[0-9]{3}\.[0-9]{2}\.[0-9]{2}\.)?[A-Z][0-9]{2}(?:\.[0-9A-Z]{2,4})?-[0-9]{6}-[0-9]{3,8})\b/i;
   for (const src of sources) {
     const m = src.match(strictRe);
-    if (m) return m[1];
+    if (m && m[1]) return m[1];
   }
   return "";
 }

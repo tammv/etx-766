@@ -91,6 +91,32 @@ function evaluateAndActivateService() {
 }
 
 let kpiRefreshTimer = null;
+let lastDossierScopeKey = "";
+
+function resetStateIfDossierChanged() {
+  const pageCode =
+    window.DossierContext &&
+    typeof window.DossierContext.extractDossierCodeFromPage === "function"
+      ? window.DossierContext.extractDossierCodeFromPage()
+      : "";
+  const scopeKey = `${window.location.pathname}${window.location.search}::${pageCode}`;
+  if (scopeKey !== lastDossierScopeKey) {
+    lastDossierScopeKey = scopeKey;
+    if (
+      window.PreflightValidator &&
+      typeof window.PreflightValidator.resetSessionActionFlags === "function"
+    ) {
+      window.PreflightValidator.resetSessionActionFlags();
+    }
+    if (
+      window.DossierExtractor &&
+      typeof window.DossierExtractor.clearLastActiveDossier === "function"
+    ) {
+      window.DossierExtractor.clearLastActiveDossier();
+    }
+  }
+  return pageCode;
+}
 
 function isDossierDetailScreen() {
   const txt = (document.body.innerText || "").toLowerCase();
@@ -101,14 +127,20 @@ function isDossierDetailScreen() {
 }
 
 function refreshKpiMiniChecklist() {
-  if (!isServicePageActive || window !== window.top) return;
+  if (window !== window.top) return;
+  const pageCode = resetStateIfDossierChanged();
+  if (!isServicePageActive || !isDossierDetailScreen()) {
+    if (window.UIOverlay && window.UIOverlay.hideKpiMiniChecklist) {
+      window.UIOverlay.hideKpiMiniChecklist();
+    }
+    return;
+  }
   if (!window.PreflightValidator || !window.UIOverlay ||
       !window.UIOverlay.showKpiMiniChecklist) {
     return;
   }
-  if (!isDossierDetailScreen()) return;
   const kpi = window.PreflightValidator.getThreeKpiChecklistStatus();
-  window.UIOverlay.showKpiMiniChecklist(kpi);
+  window.UIOverlay.showKpiMiniChecklist(kpi, pageCode);
 }
 
 function scheduleKpiRefresh() {
@@ -522,19 +554,33 @@ function openProcedureGuide(code) {
 }
 window.openProcedureGuide = openProcedureGuide;
 
+const GENERIC_NON_STATUS_TEXT =
+  /^(thao tác|chọn|select|\.\.\.|hủy|đóng|quay lại|tìm kiếm)$/i;
+const GENERIC_CONTAINER_SELECTOR =
+  /RadGrid|table|tbody|ant-table|el-table|grid/i;
+
 function matchActionToStatusCode(text, targetEl) {
-  const lower = text.toLowerCase();
+  const lower = (text || "").toLowerCase().trim();
+  if (!lower || lower.length > 60 || GENERIC_NON_STATUS_TEXT.test(lower)) {
+    return null;
+  }
   for (const wf of Object.values(currentWorkflows)) {
     if (wf.steps) {
       for (const step of wf.steps) {
-        if (step.targetText && lower.includes(step.targetText.toLowerCase())) {
+        const stText = (step.targetText || "").toLowerCase().trim();
+        const stName = (step.actionName || "").toLowerCase().trim();
+        if (stText && !GENERIC_NON_STATUS_TEXT.test(stText) &&
+            stText.length <= 45 && lower.includes(stText)) {
           return step.statusCode;
         }
-        if (step.actionName && lower.includes(step.actionName.toLowerCase())) {
+        if (stName && !GENERIC_NON_STATUS_TEXT.test(stName) &&
+            stName.length <= 45 && lower.includes(stName)) {
           return step.statusCode;
         }
         if (targetEl && step.selector &&
-            !step.selector.includes(":has-text") && !step.selector.includes(":contains")) {
+            !GENERIC_CONTAINER_SELECTOR.test(step.selector) &&
+            !step.selector.includes(":has-text") &&
+            !step.selector.includes(":contains")) {
           try {
             if (targetEl.matches(step.selector)) {
               return step.statusCode;

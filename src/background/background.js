@@ -590,16 +590,37 @@ async function handleManualUpdateStatus(payload, sendResponse) {
   });
 }
 
+const GARBAGE_DOSSIER_ID_RE =
+  /[|@<>]|^(select|appbtp|default|button|null|undefined)$/i;
+
+function isValidStoredDossierId(id) {
+  const clean = String(id || "").trim();
+  if (!clean || clean.length < 6) return false;
+  return !GARBAGE_DOSSIER_ID_RE.test(clean);
+}
+
 async function handleGetDossierStates(sendResponse) {
   const data = await chrome.storage.local.get([
     STORAGE_DOSSIER_STATES,
     STORAGE_EVENT_QUEUE,
   ]);
   const raw = data[STORAGE_DOSSIER_STATES] || {};
+  const cleaned = {};
+  let removedAny = false;
+  for (const [id, rec] of Object.entries(raw)) {
+    if (isValidStoredDossierId(id)) {
+      cleaned[id] = rec;
+    } else {
+      removedAny = true;
+    }
+  }
+  if (removedAny) {
+    await chrome.storage.local.set({ [STORAGE_DOSSIER_STATES]: cleaned });
+  }
   const queue = Array.isArray(data[STORAGE_EVENT_QUEUE])
     ? data[STORAGE_EVENT_QUEUE]
     : [];
-  const { dossiers, slaAlerts } = evaluateAllDossierSla(raw);
+  const { dossiers, slaAlerts } = evaluateAllDossierSla(cleaned);
   sendResponse({
     success: true,
     dossierStates: dossiers,
