@@ -474,6 +474,143 @@ function attachRecordButtonHandler(modal) {
   };
 }
 
+function formatDossierPayBadge(d) {
+  if (d.paymentStatus === "not_applicable" || d.hasFee === false) {
+    return `<span style="background:#e0f2fe;color:#0369a1;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;">Miễn phí</span>`;
+  }
+  if (d.paymentStatus === "paid") {
+    return `<span style="background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;">Đã TT</span>`;
+  }
+  if (d.paymentStatus === "qr_pending") {
+    return `<span style="background:#fef3c7;color:#92400e;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;">Chờ QR</span>`;
+  }
+  return `<span style="background:#f1f5f9;color:#475569;padding:2px 6px;border-radius:4px;font-size:11px;">Chưa TT</span>`;
+}
+
+function buildDossierTableRowsHtml(dossiers) {
+  if (!dossiers.length) {
+    return `<tr><td colspan="6" style="padding:18px;text-align:center;color:#64748b;">Chưa có hồ sơ nào phù hợp bộ lọc.</td></tr>`;
+  }
+  return dossiers.map((d) => {
+    const stColor = d.currentStatus >= 9 ? "#15803d" : "#0369a1";
+    const stBg = d.currentStatus >= 9 ? "#dcfce7" : "#e0f2fe";
+    const syncTag = d.syncStatus === "suspected_unsynced"
+      ? `<span style="background:#fee2e2;color:#b91c1c;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;margin-left:4px;">Treo đồng bộ</span>`
+      : "";
+    const kqTag = d.hasSignedResult
+      ? `<span style="background:#dcfce7;color:#15803d;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:600;margin-left:4px;">KQĐT ✓</span>`
+      : "";
+    const stepsHtml = (d.timeline || []).map((st) => {
+      const t = st.timestamp ? new Date(st.timestamp).toLocaleTimeString("vi-VN") : "--";
+      return `<div style="font-size:11.5px;color:#334155;padding:2px 0;border-left:2px solid #93c5fd;padding-left:8px;margin-bottom:3px;">` +
+        `<strong>${t}</strong> · Mã ${st.fromStatus} → <strong>Mã ${st.toStatus}</strong> · ${st.actionLabel || ""}` +
+        `${st.assignee ? ` <em>(${st.assignee})</em>` : ""}</div>`;
+    }).join("") || `<div style="font-size:11.5px;color:#64748b;">Chưa có bước ghi nhận.</div>`;
+    const flagBtn = d.syncStatus === "suspected_unsynced"
+      ? ""
+      : `<button type="button" class="etx-modal-flag-sync" data-id="${d.dossierId}" style="background:#fff7ed;color:#c2410c;border:1px solid #fdba74;border-radius:4px;padding:3px 7px;font-size:11px;font-weight:600;cursor:pointer;">⚠️ Treo đồng bộ</button>`;
+    return `
+      <tr style="border-bottom:1px solid #e2e8f0;">
+        <td style="padding:8px 6px;vertical-align:top;">
+          <strong style="color:#0b3d7a;">${d.dossierId}</strong>${syncTag}
+          <div style="font-size:11px;color:#64748b;">TTHC: ${d.procedureCode || "—"}</div>
+          <details style="margin-top:4px;">
+            <summary style="cursor:pointer;font-size:11px;color:#0284c7;font-weight:600;">Xem timeline (${(d.timeline || []).length} bước)</summary>
+            <div style="margin-top:5px;">${stepsHtml}</div>
+          </details>
+        </td>
+        <td style="padding:8px 6px;text-align:center;vertical-align:top;">
+          <span style="background:${stBg};color:${stColor};padding:2px 8px;border-radius:10px;font-size:11.5px;font-weight:700;">Mã ${d.currentStatus}</span>
+        </td>
+        <td style="padding:8px 6px;text-align:center;vertical-align:top;font-size:12px;">
+          ${d.digitizedCount || 0} file${kqTag}
+        </td>
+        <td style="padding:8px 6px;text-align:center;vertical-align:top;">
+          ${formatDossierPayBadge(d)}
+        </td>
+        <td style="padding:8px 6px;text-align:center;vertical-align:top;font-size:12px;color:#475569;">
+          ${d.heldHours || 0}h
+        </td>
+        <td style="padding:8px 6px;text-align:center;vertical-align:top;">
+          ${flagBtn}
+        </td>
+      </tr>`;
+  }).join("");
+}
+
+function buildDossierListPanelHtml() {
+  return `
+    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+      <input id="etx-modal-search" type="text" placeholder="Tìm mã hồ sơ hoặc mã TTHC..." style="flex:1;min-width:200px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;" />
+      <select id="etx-modal-filter" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;">
+        <option value="all">Tất cả trạng thái</option>
+        <option value="active">Đang xử lý (Mã 1–6)</option>
+        <option value="done">Đã duyệt / Đã trả (Mã 9–10)</option>
+        <option value="sync">Nghi treo đồng bộ</option>
+      </select>
+    </div>
+    <div style="max-height:52vh;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;">
+      <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+        <thead>
+          <tr style="background:#f8fafc;border-bottom:1px solid #cbd5e1;color:#334155;">
+            <th style="padding:8px 6px;text-align:left;">Mã hồ sơ & Timeline</th>
+            <th style="padding:8px 6px;text-align:center;width:85px;">Trạng thái</th>
+            <th style="padding:8px 6px;text-align:center;width:110px;">Số hóa</th>
+            <th style="padding:8px 6px;text-align:center;width:85px;">Phí</th>
+            <th style="padding:8px 6px;text-align:center;width:60px;">Giữ</th>
+            <th style="padding:8px 6px;text-align:center;width:110px;">Thao tác</th>
+          </tr>
+        </thead>
+        <tbody id="etx-modal-dossier-tbody">
+          <tr><td colspan="6" style="padding:18px;text-align:center;color:#64748b;">Đang tải danh sách hồ sơ...</td></tr>
+        </tbody>
+      </table>
+    </div>`;
+}
+
+function bindDossierListModalEvents(modal, allDossiers) {
+  const searchEl = modal.querySelector("#etx-modal-search");
+  const filterEl = modal.querySelector("#etx-modal-filter");
+  const tbody = modal.querySelector("#etx-modal-dossier-tbody");
+  if (!tbody) return;
+
+  const render = () => {
+    const q = (searchEl ? searchEl.value : "").trim().toLowerCase();
+    const flt = filterEl ? filterEl.value : "all";
+    const list = allDossiers.filter((d) => {
+      if (flt === "active" && d.currentStatus >= 9) return false;
+      if (flt === "done" && d.currentStatus < 9) return false;
+      if (flt === "sync" && d.syncStatus !== "suspected_unsynced") return false;
+      if (!q) return true;
+      return String(d.dossierId || "").toLowerCase().includes(q) ||
+        String(d.procedureCode || "").toLowerCase().includes(q);
+    });
+    setSafeHtml(tbody, buildDossierTableRowsHtml(list));
+    tbody.querySelectorAll(".etx-modal-flag-sync").forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.getAttribute("data-id");
+        const reason = prompt(
+          `Ghi chú lỗi treo đồng bộ cho hồ sơ ${id}:`,
+          "Đã xử lý/đính kèm KQĐT trên phần mềm nhưng DVCQG chưa đồng bộ"
+        );
+        if (reason === null) return;
+        chrome.runtime.sendMessage(
+          { action: "FLAG_SYNC_SUSPECT", data: { dossierId: id, reason } },
+          () => {
+            const target = allDossiers.find((x) => x.dossierId === id);
+            if (target) target.syncStatus = "suspected_unsynced";
+            render();
+          }
+        );
+      };
+    });
+  };
+
+  if (searchEl) searchEl.oninput = render;
+  if (filterEl) filterEl.onchange = render;
+  render();
+}
+
 function showScoreDetailModal(scoreResult) {
   const b = (scoreResult && scoreResult.breakdown) || {
     digitization: 0, progress: 0, online: 0, payment: 0, satisfaction: 18,
@@ -481,19 +618,90 @@ function showScoreDetailModal(scoreResult) {
   const total = scoreResult && scoreResult.total > 0
     ? scoreResult.total.toFixed(2)
     : "86.00";
-  const contentHtml = buildScoreDetailModalHtml(total, b);
+  const contentHtml = `
+    <div style="display:flex;gap:8px;margin-bottom:12px;border-bottom:1px solid #e2e8f0;padding-bottom:8px;">
+      <button type="button" id="etx-tab-list" style="background:#003366;color:#fff;border:none;padding:6px 14px;border-radius:6px;font-weight:700;font-size:12.5px;cursor:pointer;">📋 Danh sách Hồ sơ của tôi</button>
+      <button type="button" id="etx-tab-score" style="background:#e2e8f0;color:#334155;border:none;padding:6px 14px;border-radius:6px;font-weight:700;font-size:12.5px;cursor:pointer;">📊 Chi tiết điểm 766 (${total}/86đ)</button>
+    </div>
+    <div id="etx-panel-list">${buildDossierListPanelHtml()}</div>
+    <div id="etx-panel-score" style="display:none;">${buildScoreDetailModalHtml(total, b)}</div>
+  `;
   const modal = createModalElement(
-    "Bảng điểm Giám sát Tiền kiểm 766",
+    "Trợ lý 766 — Danh sách Hồ sơ & Điểm Giám sát",
     contentHtml,
     [{ text: "Đóng", className: "etx766-btn-secondary", onClick: (c) => c() }]
   );
+  const dialog = modal.querySelector(".etx766-modal");
+  if (dialog) dialog.style.maxWidth = "840px";
   attachRecordButtonHandler(modal);
+
+  const tabList = modal.querySelector("#etx-tab-list");
+  const tabScore = modal.querySelector("#etx-tab-score");
+  const panelList = modal.querySelector("#etx-panel-list");
+  const panelScore = modal.querySelector("#etx-panel-score");
+  if (tabList && tabScore && panelList && panelScore) {
+    tabList.onclick = () => {
+      panelList.style.display = "block";
+      panelScore.style.display = "none";
+      tabList.style.background = "#003366";
+      tabList.style.color = "#fff";
+      tabScore.style.background = "#e2e8f0";
+      tabScore.style.color = "#334155";
+    };
+    tabScore.onclick = () => {
+      panelList.style.display = "none";
+      panelScore.style.display = "block";
+      tabScore.style.background = "#003366";
+      tabScore.style.color = "#fff";
+      tabList.style.background = "#e2e8f0";
+      tabList.style.color = "#334155";
+    };
+  }
+
+  const showReloadPrompt = () => {
+    const tbody = modal.querySelector("#etx-modal-dossier-tbody");
+    if (!tbody) return;
+    setSafeHtml(
+      tbody,
+      `<tr><td colspan="6" style="padding:18px;text-align:center;color:#b45309;">` +
+        `Extension vừa được tải lại. Vui lòng bấm <b>F5</b> hoặc ` +
+        `<button type="button" id="etx-btn-reload-page" ` +
+        `style="background:#003366;color:#fff;border:none;padding:4px 10px;` +
+        `border-radius:6px;cursor:pointer;font-weight:700;margin-left:4px;">` +
+        `🔄 Tải lại trang</button></td></tr>`
+    );
+    const btn = tbody.querySelector("#etx-btn-reload-page");
+    if (btn) btn.onclick = () => window.location.reload();
+  };
+
+  try {
+    if (!chrome.runtime || !chrome.runtime.id) {
+      showReloadPrompt();
+      return;
+    }
+    chrome.runtime.sendMessage({ action: "GET_DOSSIER_STATES" }, (res) => {
+      if (chrome.runtime.lastError || !res) {
+        showReloadPrompt();
+        return;
+      }
+      const map = (res && res.dossierStates) || {};
+      const list = Object.values(map).sort((x, y) =>
+        String(y.updatedAt || "").localeCompare(String(x.updatedAt || ""))
+      );
+      if (tabList) {
+        tabList.innerText = `📋 Danh sách Hồ sơ của tôi (${list.length})`;
+      }
+      bindDossierListModalEvents(modal, list);
+    });
+  } catch (err) {
+    showReloadPrompt();
+  }
 }
 
 function buildFloatingHudHtml(score) {
   return `
     <span id="etx-hud-score-click" style="cursor:pointer;" ` +
-      `title="Xem chi tiết điểm 766 hôm nay">` +
+      `title="Bấm để mở rộng danh sách hồ sơ & chi tiết điểm 766">` +
       `🛡️ Trợ lý 766: <strong style="color:#38bdf8;">${score}/86 đ</strong> ` +
       `<span style="font-size:10.5px;background:#15803d;padding:2px 7px;` +
       `border-radius:10px;margin-left:4px;">ON</span>` +

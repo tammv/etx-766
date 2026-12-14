@@ -472,6 +472,25 @@ async function enqueueCreatedEvents(events) {
   }
 }
 
+function findRecentMatchingDossierId(dossierStates, procedureCode) {
+  const proc = String(procedureCode || "").trim();
+  const maxAgeMs = 15 * 60 * 1000;
+  const now = Date.now();
+  let bestId = "";
+  let bestTs = 0;
+  for (const [id, rec] of Object.entries(dossierStates || {})) {
+    if (!isValidStoredDossierId(id) || !rec) continue;
+    if (proc && rec.procedureCode && rec.procedureCode !== proc) continue;
+    const ts = new Date(rec.updatedAt || rec.statusEnteredAt || 0).getTime();
+    if (!ts || now - ts > maxAgeMs) continue;
+    if (ts > bestTs) {
+      bestTs = ts;
+      bestId = id;
+    }
+  }
+  return bestId;
+}
+
 async function handleLogEvent(eventData, sendResponse) {
   const data = await chrome.storage.local.get([
     STORAGE_STATS,
@@ -484,10 +503,24 @@ async function handleLogEvent(eventData, sendResponse) {
   const statusCode = resolveStatusCodeFromEvent(eventData);
   const source = eventData.source || "auto_click";
   let effectiveDossierId = (eventData.dossierId || "").trim();
+  if (!isValidStoredDossierId(effectiveDossierId)) {
+    effectiveDossierId = "";
+  }
   if (!effectiveDossierId && statusCode > 0) {
-    const procTag = (eventData.procedureCode || "TTHC")
-      .replace(/[^a-zA-Z0-9.]/g, "");
-    effectiveDossierId = `AUTO-${procTag}-${Date.now().toString(36).slice(-5)}`;
+    effectiveDossierId = findRecentMatchingDossierId(
+      dossierStates,
+      eventData.procedureCode
+    );
+  }
+  if (!effectiveDossierId && statusCode > 0) {
+    sendResponse({
+      success: true,
+      applied: false,
+      reason: "Bỏ qua vì không tìm thấy mã hồ sơ thật",
+      stats,
+      scoreResult: computeScoreBreakdown(stats),
+    });
+    return;
   }
   let stateRes = { applied: true, isUpgradeOnly: false, record: null, events: [] };
 
@@ -591,7 +624,7 @@ async function handleManualUpdateStatus(payload, sendResponse) {
 }
 
 const GARBAGE_DOSSIER_ID_RE =
-  /[|@<>]|^(select|appbtp|default|button|null|undefined)$/i;
+  /[|@<>]|^(auto-|select|appbtp|default|button|null|undefined)/i;
 
 function isValidStoredDossierId(id) {
   const clean = String(id || "").trim();
@@ -727,6 +760,82 @@ async function handleFlagSyncSuspect(payload, sendResponse) {
   sendResponse({ success: true, dossierId: id });
 }
 
+async function handleClaimOpenedDossier(payload, sendResponse) {
+  const id = String((payload && payload.dossierId) || "").trim();
+  if (!isValidStoredDossierId(id)) {
+    sendResponse({ success: false });
+    return;
+  }
+  const store = await chrome.storage.local.get([
+    STORAGE_DOSSIER_STATES,
+    STORAGE_OFFICER_INFO,
+  ]);
+  const states = store[STORAGE_DOSSIER_STATES] || {};
+  const officerInfo = store[STORAGE_OFFICER_INFO] || {};
+  const nowIso = new Date().toISOString();
+  const existing = states[id];
+
+  if (!existing) {
+    const initStatus = payload.pageApproved ? 9 : 2;
+    states[id] = {
+      dossierId: id,
+      procedureCode: payload.procedureCode || "",
+      softwareId: payload.softwareId || "btp-hotich",
+      workingDayLimit: Number(payload.workingDayLimit) || 1,
+      currentStatus: initStatus,
+      currentAssignee: payload.assignee || officerInfo.name || "",
+      statusEnteredAt: nowIso,
+      dueDate: payload.dueDate || null,
+      hasFee: payload.hasFee !== false,
+      feeAmount: Number(payload.feeAmount) || 0,
+      paymentStatus:
+        payload.hasFee === false
+          ? "not_applicable"
+          : (payload.paymentStatus || "unpaid"),
+      digitizedCount: Number(payload.digitizedCount) || 0,
+      hasSignedResult: Boolean(payload.hasSignedResult),
+      savedToRepo: Boolean(payload.savedToRepo),
+      supplementCount: 0,
+      locked: false,
+      completedCounted: false,
+      transitions: {},
+      timeline: [
+        {
+          eventId: `open_${Date.now()}`,
+          fromStatus: 1,
+          toStatus: initStatus,
+          actionLabel: payload.pageApproved
+            ? "Mở chi tiết hồ sơ (Đã duyệt / Chờ trả KQ)"
+            : "Cán bộ mở chi tiết hồ sơ",
+          officerId: officerInfo.name || "can-bo-mot-cua",
+          assignee: payload.assignee || "",
+          source: "auto_list",
+          note: "Tự động ghi nhận hồ sơ thuộc cán bộ đang mở",
+          timestamp: nowIso,
+        },
+      ],
+      updatedAt: nowIso,
+    };
+  } else {
+    syncDossierMetadata(existing, payload, existing.currentStatus, nowIso);
+    if (payload.pageApproved && existing.currentStatus < 9) {
+      const res = recordStatusOnDossier(states, {
+        ...payload,
+        dossierId: id,
+        statusCode: 9,
+        officerId: officerInfo.name || "can-bo-mot-cua",
+        actionLabel: "Phát hiện Lãnh đạo đã duyệt khi mở chi tiết",
+        source: "auto_list",
+      });
+      if (res.applied && res.events.length > 0) {
+        await enqueueCreatedEvents(res.events);
+      }
+    }
+  }
+  await chrome.storage.local.set({ [STORAGE_DOSSIER_STATES]: states });
+  sendResponse({ success: true, dossierId: id });
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === "GET_WORKFLOWS") {
     handleGetWorkflows(sendResponse);
@@ -823,6 +932,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "FLAG_SYNC_SUSPECT") {
     handleFlagSyncSuspect(message.data, sendResponse);
+    return true;
+  }
+  if (message.action === "CLAIM_OPENED_DOSSIER") {
+    handleClaimOpenedDossier(message.data, sendResponse);
     return true;
   }
   if (message.action === "ACTIVATE_DEVICE") {

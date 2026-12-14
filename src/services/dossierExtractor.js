@@ -185,14 +185,19 @@ function detectDossierFromSelection() {
       colIndex = Array.from(cell.parentElement.children).indexOf(cell);
     }
   }
-  const cleanCode = cleanDossierText(rawText) || rawText;
+  const cleanCode = cleanDossierText(rawText);
+  if (!cleanCode) return null;
 
-  if (colIndex >= 0) {
+  if (colIndex >= 0 && learnedDossierColIndex < 0) {
     saveLearnedColIndex(colIndex);
   }
+  const row = targetEl
+    ? targetEl.closest("tr, .ant-table-row, .el-table__row")
+    : null;
   return {
     code: cleanCode,
     colIndex,
+    row,
     cellSelector: colIndex >= 0 ? `td:nth-child(${colIndex + 1})` : null,
     tagName: targetEl ? targetEl.tagName.toLowerCase() : "",
   };
@@ -201,7 +206,7 @@ function detectDossierFromSelection() {
 function setupGlobalSelectionLearning(onLearned) {
   document.addEventListener("mouseup", () => {
     const detected = detectDossierFromSelection();
-    if (detected && detected.colIndex >= 0 && typeof onLearned === "function") {
+    if (detected && detected.code && typeof onLearned === "function") {
       onLearned(detected);
     }
   }, true);

@@ -1,9 +1,43 @@
 // Main Content Script with URL restriction and smart row tracking
 
 let currentWorkflows = {};
+let trackedDossierMap = {};
+let currentOfficerName = "";
 let isServicePageActive = false;
 let tableObserver = null;
 const syncedCode9Set = new Set();
+const claimedDetailSet = new Set();
+
+function loadOfficerAndTrackedDossiers() {
+  try {
+    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get(
+        ["ETX_766_DOSSIER_STATES", "ETX_766_OFFICER_INFO"],
+        (res) => {
+          trackedDossierMap = (res && res.ETX_766_DOSSIER_STATES) || {};
+          const info = (res && res.ETX_766_OFFICER_INFO) || {};
+          const headerName =
+            window.DossierContext &&
+            typeof window.DossierContext.extractOfficerNameFromHeader === "function"
+              ? window.DossierContext.extractOfficerNameFromHeader()
+              : "";
+          currentOfficerName = (info.name || headerName || "").trim();
+        }
+      );
+    }
+  } catch (e) {
+    // Ignored
+  }
+}
+
+function isDossierOwnedByOfficer(dossierId, rowText) {
+  if (dossierId && trackedDossierMap[dossierId]) return true;
+  const name = (currentOfficerName || "").trim().toLowerCase();
+  if (name.length >= 4 && (rowText || "").toLowerCase().includes(name)) {
+    return true;
+  }
+  return false;
+}
 
 function isMatchingServicePage(workflows) {
   if (!workflows || Object.keys(workflows).length === 0) {
@@ -59,6 +93,7 @@ function safeSendRuntimeMessage(payload, cb) {
 }
 
 async function initializeData() {
+  loadOfficerAndTrackedDossiers();
   safeSendRuntimeMessage({ action: "GET_WORKFLOWS" }, (response) => {
     if (response && response.workflows) {
       currentWorkflows = response.workflows;
@@ -68,9 +103,17 @@ async function initializeData() {
 
   if (chrome && chrome.storage && chrome.storage.onChanged) {
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes.ETX_766_WORKFLOWS) {
+      if (area !== "local") return;
+      if (changes.ETX_766_WORKFLOWS) {
         currentWorkflows = changes.ETX_766_WORKFLOWS.newValue || {};
         evaluateAndActivateService();
+      }
+      if (changes.ETX_766_DOSSIER_STATES) {
+        trackedDossierMap = changes.ETX_766_DOSSIER_STATES.newValue || {};
+      }
+      if (changes.ETX_766_OFFICER_INFO) {
+        const info = changes.ETX_766_OFFICER_INFO.newValue || {};
+        currentOfficerName = (info.name || currentOfficerName || "").trim();
       }
     });
   }
@@ -126,6 +169,26 @@ function isDossierDetailScreen() {
     txt.includes("thông tin chuyển xử lý");
 }
 
+function claimOpenedDossierOnDetailPage(pageCode) {
+  if (!pageCode || claimedDetailSet.has(pageCode)) return;
+  claimedDetailSet.add(pageCode);
+  const ctx = window.DossierContext
+    ? window.DossierContext.extractDossierContext(currentWorkflows)
+    : {};
+  const bodyTxt = document.body ? (document.body.innerText || "") : "";
+  const pageApproved =
+    /đã xử lý xong|chờ trả kết quả|chờ trả kq|đã ký duyệt|đã phê duyệt|đã ký số/i
+      .test(bodyTxt);
+  safeSendRuntimeMessage({
+    action: "CLAIM_OPENED_DOSSIER",
+    data: {
+      dossierId: pageCode,
+      pageApproved,
+      ...ctx,
+    },
+  });
+}
+
 function refreshKpiMiniChecklist() {
   if (window !== window.top) return;
   const pageCode = resetStateIfDossierChanged();
@@ -134,6 +197,9 @@ function refreshKpiMiniChecklist() {
       window.UIOverlay.hideKpiMiniChecklist();
     }
     return;
+  }
+  if (pageCode) {
+    claimOpenedDossierOnDetailPage(pageCode);
   }
   if (!window.PreflightValidator || !window.UIOverlay ||
       !window.UIOverlay.showKpiMiniChecklist) {
@@ -184,6 +250,7 @@ function isDossierDataRow(row) {
 
 function tryBindPendingReceive(dossierId, rowText) {
   if (!dossierId || !window.DossierContext) return;
+  if (trackedDossierMap[dossierId]) return;
   const pending = window.DossierContext.consumePendingReceive();
   if (!pending) return;
   const dueDate = pending.dueDate ||
@@ -229,15 +296,19 @@ function processTableRow(row) {
 
 function checkReadyToReturnInRow(row, rowText, dossierId) {
   if (!dossierId || syncedCode9Set.has(dossierId)) return;
+  const existing = trackedDossierMap[dossierId];
+  if (!existing || existing.currentStatus >= 9) return;
   const statusCell = findCellByHeaderOrLabel(
     row,
     /trạng thái|tình trạng|kết quả/i
   );
   const checkText = (statusCell ? statusCell.innerText : rowText) || "";
   const isCode9Text =
-    /đã xử lý xong|chờ trả kết quả|chờ trả kq|đã ký duyệt|đã phê duyệt/i
+    /đã xử lý xong|chờ trả kết quả|chờ trả kq|đã ký duyệt|đã phê duyệt|đã ký số/i
       .test(checkText);
-  const isReturnPage = /tra-ket-qua/i.test(window.location.pathname);
+  const isReturnPage = /tra-ket-qua|chotraketqua/i.test(
+    window.location.pathname + window.location.search
+  );
   const isAlreadyReturned = /đã trả kết quả/i.test(checkText);
   if ((!isCode9Text && !isReturnPage) || isAlreadyReturned) return;
 
@@ -325,7 +396,7 @@ function checkDueTodayInRow(row, text, dossierId) {
       "chuyển Mã 9 trước 17h00 để không bị tính quá hạn!";
     dueCell.appendChild(tag);
 
-    if (dossierId) {
+    if (dossierId && isDossierOwnedByOfficer(dossierId, text)) {
       safeSendRuntimeMessage({
         action: "REGISTER_WARNING_DOSSIER",
         data: {
@@ -370,7 +441,7 @@ function checkCutoffTimeInRow(row, text, dossierId) {
   tag.title = "Quy định 766: Hồ sơ nộp sau 15h00 tính hạn ngày kế tiếp";
   submitCell.appendChild(tag);
 
-  if (dossierId) {
+  if (dossierId && isDossierOwnedByOfficer(dossierId, text)) {
     safeSendRuntimeMessage({
       action: "REGISTER_WARNING_DOSSIER",
       data: {
@@ -688,14 +759,34 @@ function observePageTables() {
 function setupSelectionLearningListener() {
   if (!window.DossierExtractor) return;
   window.DossierExtractor.setupGlobalSelectionLearning((detected) => {
-    if (detected && detected.colIndex >= 0) {
+    if (!detected || !detected.code) return;
+    const rec = trackedDossierMap[detected.code];
+    if (rec) {
+      const rowText = detected.row ? (detected.row.innerText || "") : "";
+      const leaderDone =
+        /đã xử lý xong|chờ trả kết quả|chờ trả kq|đã ký duyệt|đã phê duyệt|đã ký số/i
+          .test(rowText);
+      if (rec.currentStatus < 9 && leaderDone) {
+        checkReadyToReturnInRow(detected.row, rowText, detected.code);
+      }
+      const payLbl = rec.paymentStatus === "not_applicable"
+        ? "Miễn phí"
+        : (rec.paymentStatus === "paid" ? "Đã TT" : "Chưa TT");
       if (window.UIOverlay) {
         window.UIOverlay.showNotificationToast(
-          `✔ Đã gán vị trí Mã HS: [${detected.code}] ` +
-          `(Cột ${detected.colIndex + 1}). Đang quét lại bảng...`
+          `📋 Hồ sơ ${detected.code}: đang ở Mã ${rec.currentStatus}` +
+          ` · Số hóa: ${rec.digitizedCount || 0} file · Phí: ${payLbl}` +
+          (leaderDone && rec.currentStatus < 9
+            ? " · ✓ Đã duyệt, tự cập nhật Mã 9!"
+            : "")
         );
       }
-      rescanTableRows();
+      return;
+    }
+    if (window.UIOverlay) {
+      window.UIOverlay.showNotificationToast(
+        `🔎 Mã hồ sơ ${detected.code} chưa có trong danh sách theo dõi của bạn.`
+      );
     }
   });
 }
