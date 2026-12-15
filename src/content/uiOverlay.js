@@ -500,6 +500,9 @@ function buildDossierTableRowsHtml(dossiers) {
     const kqTag = d.hasSignedResult
       ? `<span style="background:#dcfce7;color:#15803d;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:600;margin-left:4px;">KQĐT ✓</span>`
       : "";
+    const urgentTag = d._urgentMessage
+      ? `<div style="margin-top:3px;font-size:10.5px;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;padding:2px 6px;border-radius:4px;display:inline-block;font-weight:600;">⏰ ${d._urgentMessage}</div>`
+      : "";
     const stepsHtml = (d.timeline || []).map((st) => {
       const t = st.timestamp ? new Date(st.timestamp).toLocaleTimeString("vi-VN") : "--";
       return `<div style="font-size:11.5px;color:#334155;padding:2px 0;border-left:2px solid #93c5fd;padding-left:8px;margin-bottom:3px;">` +
@@ -510,10 +513,11 @@ function buildDossierTableRowsHtml(dossiers) {
       ? ""
       : `<button type="button" class="etx-modal-flag-sync" data-id="${d.dossierId}" style="background:#fff7ed;color:#c2410c;border:1px solid #fdba74;border-radius:4px;padding:3px 7px;font-size:11px;font-weight:600;cursor:pointer;">⚠️ Treo đồng bộ</button>`;
     return `
-      <tr style="border-bottom:1px solid #e2e8f0;">
+      <tr style="border-bottom:1px solid #e2e8f0;${d._urgentMessage ? "background:#fffafa;" : ""}">
         <td style="padding:8px 6px;vertical-align:top;">
           <strong style="color:#0b3d7a;">${d.dossierId}</strong>${syncTag}
           <div style="font-size:11px;color:#64748b;">TTHC: ${d.procedureCode || "—"}</div>
+          ${urgentTag}
           <details style="margin-top:4px;">
             <summary style="cursor:pointer;font-size:11px;color:#0284c7;font-weight:600;">Xem timeline (${(d.timeline || []).length} bước)</summary>
             <div style="margin-top:5px;">${stepsHtml}</div>
@@ -539,17 +543,32 @@ function buildDossierTableRowsHtml(dossiers) {
 }
 
 function buildDossierListPanelHtml() {
+  const chipStyle = "border:1px solid #cbd5e1;background:#f8fafc;color:#334155;" +
+    "padding:4px 9px;border-radius:14px;font-size:11.5px;font-weight:600;cursor:pointer;";
   return `
+    <div id="etx-modal-chips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+      <button type="button" class="etx-filter-chip" data-chip="all" style="${chipStyle}background:#003366;color:#fff;border-color:#003366;">Tất cả</button>
+      <button type="button" class="etx-filter-chip" data-chip="urgent" style="${chipStyle}">⏰ Cần xử lý gấp</button>
+      <button type="button" class="etx-filter-chip" data-chip="recent" style="${chipStyle}">🕒 Xử lý gần đây</button>
+      <button type="button" class="etx-filter-chip" data-chip="active" style="${chipStyle}">⏳ Đang xử lý</button>
+      <button type="button" class="etx-filter-chip" data-chip="done" style="${chipStyle}">✅ Đã duyệt / trả</button>
+      <button type="button" class="etx-filter-chip" data-chip="sync" style="${chipStyle}">⚠️ Treo đồng bộ</button>
+    </div>
     <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
-      <input id="etx-modal-search" type="text" placeholder="Tìm mã hồ sơ hoặc mã TTHC..." style="flex:1;min-width:200px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;" />
-      <select id="etx-modal-filter" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;">
-        <option value="all">Tất cả trạng thái</option>
-        <option value="active">Đang xử lý (Mã 1–6)</option>
-        <option value="done">Đã duyệt / Đã trả (Mã 9–10)</option>
-        <option value="sync">Nghi treo đồng bộ</option>
+      <input id="etx-modal-search" type="text" placeholder="Tìm mã hồ sơ hoặc mã TTHC..." style="flex:1;min-width:190px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
+      <select id="etx-modal-pay-filter" style="padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+        <option value="all">Tất cả phí</option>
+        <option value="unpaid">Chưa thanh toán</option>
+        <option value="paid">Đã thanh toán</option>
+        <option value="free">Miễn phí</option>
+      </select>
+      <select id="etx-modal-dig-filter" style="padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+        <option value="all">Tất cả số hóa</option>
+        <option value="none">Chưa số hóa (0 file)</option>
+        <option value="done">Đã số hóa (≥1 file)</option>
       </select>
     </div>
-    <div style="max-height:52vh;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;">
+    <div style="max-height:50vh;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;">
       <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
         <thead>
           <tr style="background:#f8fafc;border-bottom:1px solid #cbd5e1;color:#334155;">
@@ -568,23 +587,79 @@ function buildDossierListPanelHtml() {
     </div>`;
 }
 
+function matchesDossierModalFilter(d, state) {
+  const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+  if (state.chip === "urgent" && !d._urgentMessage) return false;
+  if (state.chip === "recent") {
+    const ts = new Date(d.updatedAt || d.statusEnteredAt || 0).getTime();
+    if (ts < cutoff24h) return false;
+  }
+  if (state.chip === "active" && d.currentStatus >= 9) return false;
+  if (state.chip === "done" && d.currentStatus < 9) return false;
+  if (state.chip === "sync" && d.syncStatus !== "suspected_unsynced") {
+    return false;
+  }
+  const isFree = d.paymentStatus === "not_applicable" || d.hasFee === false;
+  if (state.pay === "free" && !isFree) return false;
+  if (state.pay === "paid" && d.paymentStatus !== "paid") return false;
+  if (state.pay === "unpaid" && (isFree || d.paymentStatus === "paid")) {
+    return false;
+  }
+  const digCnt = Number(d.digitizedCount) || 0;
+  if (state.dig === "none" && digCnt > 0) return false;
+  if (state.dig === "done" && digCnt === 0) return false;
+  if (!state.q) return true;
+  return String(d.dossierId || "").toLowerCase().includes(state.q) ||
+    String(d.procedureCode || "").toLowerCase().includes(state.q);
+}
+
+function updateModalChipCounts(modal, allDossiers, activeChip) {
+  const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+  const counts = {
+    all: allDossiers.length,
+    urgent: allDossiers.filter((d) => !!d._urgentMessage).length,
+    recent: allDossiers.filter((d) =>
+      new Date(d.updatedAt || d.statusEnteredAt || 0).getTime() >= cutoff24h
+    ).length,
+    active: allDossiers.filter((d) => d.currentStatus < 9).length,
+    done: allDossiers.filter((d) => d.currentStatus >= 9).length,
+    sync: allDossiers.filter((d) => d.syncStatus === "suspected_unsynced").length,
+  };
+  const labels = {
+    all: "Tất cả",
+    urgent: "⏰ Cần xử lý gấp",
+    recent: "🕒 Xử lý gần đây",
+    active: "⏳ Đang xử lý",
+    done: "✅ Đã duyệt / trả",
+    sync: "⚠️ Treo đồng bộ",
+  };
+  modal.querySelectorAll(".etx-filter-chip").forEach((btn) => {
+    const key = btn.getAttribute("data-chip");
+    const isAct = key === activeChip;
+    btn.innerText = `${labels[key]} (${counts[key] || 0})`;
+    btn.style.background = isAct ? "#003366" : "#f8fafc";
+    btn.style.color = isAct ? "#fff" : "#334155";
+    btn.style.borderColor = isAct ? "#003366" : "#cbd5e1";
+  });
+}
+
 function bindDossierListModalEvents(modal, allDossiers) {
   const searchEl = modal.querySelector("#etx-modal-search");
-  const filterEl = modal.querySelector("#etx-modal-filter");
+  const payEl = modal.querySelector("#etx-modal-pay-filter");
+  const digEl = modal.querySelector("#etx-modal-dig-filter");
   const tbody = modal.querySelector("#etx-modal-dossier-tbody");
   if (!tbody) return;
+  let activeChip = "all";
 
   const render = () => {
-    const q = (searchEl ? searchEl.value : "").trim().toLowerCase();
-    const flt = filterEl ? filterEl.value : "all";
-    const list = allDossiers.filter((d) => {
-      if (flt === "active" && d.currentStatus >= 9) return false;
-      if (flt === "done" && d.currentStatus < 9) return false;
-      if (flt === "sync" && d.syncStatus !== "suspected_unsynced") return false;
-      if (!q) return true;
-      return String(d.dossierId || "").toLowerCase().includes(q) ||
-        String(d.procedureCode || "").toLowerCase().includes(q);
-    });
+    updateModalChipCounts(modal, allDossiers, activeChip);
+    const state = {
+      q: (searchEl ? searchEl.value : "").trim().toLowerCase(),
+      chip: activeChip,
+      pay: payEl ? payEl.value : "all",
+      dig: digEl ? digEl.value : "all",
+    };
+    const list = allDossiers.filter((d) => matchesDossierModalFilter(d, state));
     setSafeHtml(tbody, buildDossierTableRowsHtml(list));
     tbody.querySelectorAll(".etx-modal-flag-sync").forEach((btn) => {
       btn.onclick = () => {
@@ -606,8 +681,15 @@ function bindDossierListModalEvents(modal, allDossiers) {
     });
   };
 
+  modal.querySelectorAll(".etx-filter-chip").forEach((btn) => {
+    btn.onclick = () => {
+      activeChip = btn.getAttribute("data-chip") || "all";
+      render();
+    };
+  });
   if (searchEl) searchEl.oninput = render;
-  if (filterEl) filterEl.onchange = render;
+  if (payEl) payEl.onchange = render;
+  if (digEl) digEl.onchange = render;
   render();
 }
 
@@ -685,7 +767,20 @@ function showScoreDetailModal(scoreResult) {
         return;
       }
       const map = (res && res.dossierStates) || {};
-      const list = Object.values(map).sort((x, y) =>
+      const alertMap = {};
+      (res.slaAlerts || []).forEach((a) => {
+        if (a && a.dossierCode && !alertMap[a.dossierCode]) {
+          alertMap[a.dossierCode] = a.message || "Cần xử lý gấp";
+        }
+      });
+      const list = Object.values(map).map((d) => ({
+        ...d,
+        _urgentMessage:
+          alertMap[d.dossierId] ||
+          (d.hoursToDue !== null && d.hoursToDue !== undefined && d.hoursToDue <= 0
+            ? `Quá hạn ${Math.abs(d.hoursToDue)}h`
+            : ""),
+      })).sort((x, y) =>
         String(y.updatedAt || "").localeCompare(String(x.updatedAt || ""))
       );
       if (tabList) {

@@ -5,10 +5,12 @@ let activeRecordingSession = null;
 function initOfficerAndGuardModes() {
   const techBtn = document.getElementById("btn-toggle-tech-mode");
   const wfTabBtn = document.getElementById("tab-btn-workflow");
+  const serverBox = document.getElementById("server-settings-box");
   const guardSelect = document.getElementById("guard-mode-select");
 
   const applyTechMode = (enabled) => {
     if (wfTabBtn) wfTabBtn.style.display = enabled ? "" : "none";
+    if (serverBox) serverBox.style.display = enabled ? "block" : "none";
     if (techBtn) {
       techBtn.style.background = enabled
         ? "rgba(250,204,21,0.32)"

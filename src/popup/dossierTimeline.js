@@ -120,17 +120,45 @@ function renderDossierTimelineCards(dossierStates) {
   });
 }
 
+function updateDossierSummaryCounters(dossierStates, slaAlerts) {
+  const items = Object.values(dossierStates || {});
+  const urgentIds = new Set(
+    (slaAlerts || []).map((a) => a.dossierCode).filter(Boolean)
+  );
+  const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
+  let recentCount = 0;
+  items.forEach((d) => {
+    if (d.hoursToDue !== null && d.hoursToDue !== undefined && d.hoursToDue <= 0) {
+      urgentIds.add(d.dossierId);
+    }
+    const ts = new Date(d.updatedAt || d.statusEnteredAt || 0).getTime();
+    if (ts >= cutoff24h) recentCount += 1;
+  });
+  const urgentEl = document.getElementById("lbl-urgent-count");
+  const recentEl = document.getElementById("lbl-recent-count");
+  const totalEl = document.getElementById("lbl-total-tracked");
+  if (urgentEl) urgentEl.innerText = String(urgentIds.size);
+  if (recentEl) recentEl.innerText = String(recentCount);
+  if (totalEl) totalEl.innerText = `Đang theo dõi: ${items.length} HS`;
+}
+
 function refreshDossierTimelinePanel() {
   chrome.runtime.sendMessage({ action: "GET_DOSSIER_STATES" }, (res) => {
     if (!res || !res.success) return;
     renderSlaAlertsBox(res.slaAlerts || []);
     renderDossierTimelineCards(res.dossierStates || {});
+    updateDossierSummaryCounters(res.dossierStates || {}, res.slaAlerts || []);
     const badge = document.getElementById("lbl-event-queue-count");
     if (badge) {
       const cnt = res.queueCount || 0;
       badge.innerText = cnt === 0 ? "Đã gửi đủ ✓" : `Chờ gửi: ${cnt} bước`;
       badge.style.background = cnt === 0 ? "#dcfce7" : "#fef3c7";
       badge.style.color = cnt === 0 ? "#166534" : "#92400e";
+    }
+    const schedEl = document.getElementById("lbl-sync-schedule-info");
+    if (schedEl) {
+      const last = res.lastSyncAt ? ` · Gần nhất ${formatShortTime(res.lastSyncAt)}` : "";
+      schedEl.innerText = `⏰ Tự động 07h–18h (3h/lần + 16h30)${last}`;
     }
   });
 }
@@ -140,14 +168,6 @@ const ENV_PRESETS = {
     eventsUrl: "http://localhost:3000/api/ext766/events",
     webUrl: "http://localhost:3001/theo-doi-766",
   },
-  test: {
-    eventsUrl: "https://hccd.mitc.vn/svc/ms/canbo/api/ext766/events",
-    webUrl: "https://hccd.mitc.vn/canbo/theo-doi-766",
-  },
-  test_danang: {
-    eventsUrl: "https://hccd.danang.local/svc/ms/canbo/api/ext766/events",
-    webUrl: "https://hccd.danang.local/canbo/theo-doi-766",
-  },
   prod: {
     eventsUrl: "https://hccd.danang.gov.vn/svc/ms/canbo/api/ext766/events",
     webUrl: "https://hccd.danang.gov.vn/canbo/theo-doi-766",
@@ -156,10 +176,8 @@ const ENV_PRESETS = {
 
 function detectEnvKey(eventsUrl) {
   const clean = String(eventsUrl || "").trim();
-  for (const [k, cfg] of Object.entries(ENV_PRESETS)) {
-    if (cfg.eventsUrl === clean) return k;
-  }
-  return "custom";
+  if (clean === ENV_PRESETS.prod.eventsUrl) return "prod";
+  return "dev";
 }
 
 function updateDashboardLinkFromUrl(eventsUrl, explicitWebUrl) {
@@ -228,22 +246,44 @@ function setupEventQueueSync() {
 }
 
 function setupDeviceActivation() {
+  const boxEl = document.getElementById("device-auth-box");
   const statusEl = document.getElementById("device-auth-status");
+  const inputRow = document.getElementById("device-auth-input-row");
+  const rebindBtn = document.getElementById("btn-toggle-rebind");
   const codeInput = document.getElementById("activation-code-input");
   const urlInput = document.getElementById("backend-sync-url");
   const btn = document.getElementById("btn-activate-device");
   if (!btn || !statusEl) return;
+  if (rebindBtn && inputRow) {
+    rebindBtn.onclick = () => {
+      const hidden = inputRow.style.display === "none";
+      inputRow.style.display = hidden ? "flex" : "none";
+      rebindBtn.innerText = hidden ? "Ẩn" : "Đổi mã";
+    };
+  }
   const renderAuth = (auth) => {
     if (!auth || !auth.officer) return;
     if (auth.revoked) {
+      if (boxEl) {
+        boxEl.style.background = "#fef2f2";
+        boxEl.style.borderColor = "#fecaca";
+      }
       statusEl.style.color = "#b91c1c";
       statusEl.innerText =
-        `🔴 Máy của ${auth.officer.name} đã tạm ngưng kết nối — vui lòng xin mã mới!`;
+        `🔴 Máy của ${auth.officer.name} đã tạm ngưng — vui lòng nhập mã mới`;
+      if (inputRow) inputRow.style.display = "flex";
+      if (rebindBtn) rebindBtn.style.display = "none";
       return;
+    }
+    if (boxEl) {
+      boxEl.style.background = "#f0fdf4";
+      boxEl.style.borderColor = "#bbf7d0";
     }
     statusEl.style.color = "#166534";
     statusEl.innerText =
-      `🟢 Đã kết nối: ${auth.officer.name} (${auth.unitName || ""})`;
+      `🟢 ${auth.officer.name} (${auth.unitName || ""})`;
+    if (inputRow) inputRow.style.display = "none";
+    if (rebindBtn) rebindBtn.style.display = "inline-block";
     if (auth.webDashboardUrl) {
       updateDashboardLinkFromUrl("", auth.webDashboardUrl);
     }

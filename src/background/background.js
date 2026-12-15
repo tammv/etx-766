@@ -116,6 +116,66 @@ function computeScoreBreakdown(stats) {
   };
 }
 
+const STORAGE_LAST_SYNC_AT = "ETX_766_LAST_SYNC_AT";
+const STORAGE_LAST_SYNC_SLOT = "ETX_766_LAST_SYNC_SLOT";
+const SYNC_SLOTS_MINUTES = [9 * 60, 12 * 60, 15 * 60, 16 * 60 + 30, 18 * 60];
+const SYNC_INTERVAL_MS = 3 * 60 * 60 * 1000;
+
+function ensureSyncAlarm() {
+  if (typeof chrome !== "undefined" && chrome.alarms) {
+    chrome.alarms.create("ETX_766_SYNC_QUEUE", { periodInMinutes: 15 });
+  }
+}
+
+function resolveDueSyncSlot(now) {
+  const mins = now.getHours() * 60 + now.getMinutes();
+  if (mins < 7 * 60 || mins > 18 * 60 + 5) return null;
+  let latestSlot = null;
+  for (const slot of SYNC_SLOTS_MINUTES) {
+    if (mins >= slot) latestSlot = slot;
+  }
+  const dateKey = now.toISOString().split("T")[0];
+  return latestSlot !== null ? `${dateKey}@${latestSlot}` : `${dateKey}@open`;
+}
+
+async function runScheduledBatchSync() {
+  const now = new Date();
+  const slotKey = resolveDueSyncSlot(now);
+  if (!slotKey) return;
+  const store = await chrome.storage.local.get([
+    "ETX_766_CONFIG",
+    STORAGE_EVENT_QUEUE,
+    STORAGE_LAST_SYNC_AT,
+    STORAGE_LAST_SYNC_SLOT,
+  ]);
+  const queue = Array.isArray(store[STORAGE_EVENT_QUEUE])
+    ? store[STORAGE_EVENT_QUEUE]
+    : [];
+  if (queue.length === 0) return;
+
+  const lastAt = Date.parse(store[STORAGE_LAST_SYNC_AT] || "") || 0;
+  const elapsedOk = !lastAt || now.getTime() - lastAt >= SYNC_INTERVAL_MS;
+  const newSlot = store[STORAGE_LAST_SYNC_SLOT] !== slotKey &&
+    !slotKey.endsWith("@open");
+  if (!elapsedOk && !newSlot) return;
+
+  const url = store.ETX_766_CONFIG && store.ETX_766_CONFIG.backendSyncUrl;
+  if (!url || typeof flushEventQueue !== "function") return;
+  const res = await flushEventQueue(url);
+  if (res && !res.error && !res.skipped) {
+    await chrome.storage.local.set({
+      [STORAGE_LAST_SYNC_AT]: now.toISOString(),
+      [STORAGE_LAST_SYNC_SLOT]: slotKey,
+    });
+    if (typeof pullOfficerOverviewFromBackend === "function") {
+      await pullOfficerOverviewFromBackend(url);
+    }
+    if (typeof refreshOnlySelectedWorkflows === "function") {
+      await refreshOnlySelectedWorkflows(url);
+    }
+  }
+}
+
 chrome.runtime.onInstalled.addListener(async () => {
   const data = await chrome.storage.local.get([
     STORAGE_WORKFLOWS,
@@ -127,25 +187,20 @@ chrome.runtime.onInstalled.addListener(async () => {
   if (!data[STORAGE_STATS]) {
     await chrome.storage.local.set({ [STORAGE_STATS]: getInitialStats() });
   }
-  if (chrome.alarms) {
-    chrome.alarms.create("ETX_766_SYNC_QUEUE", { periodInMinutes: 2 });
-  }
+  ensureSyncAlarm();
 });
+
+if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onStartup) {
+  chrome.runtime.onStartup.addListener(() => {
+    ensureSyncAlarm();
+    runScheduledBatchSync();
+  });
+}
 
 if (typeof chrome !== "undefined" && chrome.alarms && chrome.alarms.onAlarm) {
   chrome.alarms.onAlarm.addListener(async (alarm) => {
     if (alarm.name !== "ETX_766_SYNC_QUEUE") return;
-    const store = await chrome.storage.local.get("ETX_766_CONFIG");
-    const url = store.ETX_766_CONFIG && store.ETX_766_CONFIG.backendSyncUrl;
-    if (url && typeof flushEventQueue === "function") {
-      await flushEventQueue(url);
-    }
-    if (typeof pullOfficerOverviewFromBackend === "function") {
-      await pullOfficerOverviewFromBackend();
-    }
-    if (typeof refreshOnlySelectedWorkflows === "function") {
-      await refreshOnlySelectedWorkflows();
-    }
+    await runScheduledBatchSync();
   });
 }
 
@@ -282,6 +337,28 @@ async function handleDeleteWorkflow(code, sendResponse) {
 async function handleGetStats(sendResponse) {
   const data = await chrome.storage.local.get(STORAGE_STATS);
   const rawStats = data[STORAGE_STATS] || getInitialStats();
+  let dirty = false;
+  if (Array.isArray(rawStats.recentDossiers)) {
+    const filtered = rawStats.recentDossiers.filter((d) =>
+      isValidStoredDossierId(d && (d.id || d.dossierId))
+    );
+    if (filtered.length !== rawStats.recentDossiers.length) {
+      rawStats.recentDossiers = filtered;
+      dirty = true;
+    }
+  }
+  if (Array.isArray(rawStats.warningDossiers)) {
+    const filteredW = rawStats.warningDossiers.filter((w) =>
+      isValidStoredDossierId(w && (w.id || w.dossierId))
+    );
+    if (filteredW.length !== rawStats.warningDossiers.length) {
+      rawStats.warningDossiers = filteredW;
+      dirty = true;
+    }
+  }
+  if (dirty) {
+    await chrome.storage.local.set({ [STORAGE_STATS]: rawStats });
+  }
   const scoreResult = computeScoreBreakdown(rawStats);
   sendResponse({ success: true, stats: rawStats, scoreResult });
 }
@@ -460,15 +537,21 @@ function appendRecentDossier(stats, payload, statusCode) {
   }
 }
 
-async function enqueueCreatedEvents(events) {
+async function enqueueCreatedEvents(events, options) {
   if (!Array.isArray(events) || events.length === 0) return;
   for (const evt of events) {
     await enqueueDossierEvent(evt);
   }
+  if (!options || !options.immediate) return;
   const store = await chrome.storage.local.get("ETX_766_CONFIG");
   const syncUrl = store.ETX_766_CONFIG && store.ETX_766_CONFIG.backendSyncUrl;
   if (syncUrl) {
-    await flushEventQueue(syncUrl);
+    const res = await flushEventQueue(syncUrl);
+    if (res && !res.error && !res.skipped) {
+      await chrome.storage.local.set({
+        [STORAGE_LAST_SYNC_AT]: new Date().toISOString(),
+      });
+    }
   }
 }
 
@@ -611,7 +694,7 @@ async function handleManualUpdateStatus(payload, sendResponse) {
     [STORAGE_STATS]: stats,
     [STORAGE_DOSSIER_STATES]: dossierStates,
   });
-  await enqueueCreatedEvents(res.events);
+  await enqueueCreatedEvents(res.events, { immediate: true });
   const scoreResult = computeScoreBreakdown(stats);
   const extra = res.inferredCode9 ? " (đã tự bù mốc Mã 9)" : "";
   sendResponse({
@@ -636,6 +719,7 @@ async function handleGetDossierStates(sendResponse) {
   const data = await chrome.storage.local.get([
     STORAGE_DOSSIER_STATES,
     STORAGE_EVENT_QUEUE,
+    STORAGE_LAST_SYNC_AT,
   ]);
   const raw = data[STORAGE_DOSSIER_STATES] || {};
   const cleaned = {};
@@ -659,6 +743,7 @@ async function handleGetDossierStates(sendResponse) {
     dossierStates: dossiers,
     slaAlerts,
     queueCount: queue.length,
+    lastSyncAt: data[STORAGE_LAST_SYNC_AT] || "",
   });
 }
 
@@ -690,8 +775,14 @@ async function handleFlushEventQueue(syncUrl, sendResponse) {
   const pullRes = typeof pullOfficerOverviewFromBackend === "function"
     ? await pullOfficerOverviewFromBackend(targetUrl)
     : { pulled: false };
+  const ok = !result.error && !pullRes.error;
+  if (ok && !result.skipped) {
+    await chrome.storage.local.set({
+      [STORAGE_LAST_SYNC_AT]: new Date().toISOString(),
+    });
+  }
   sendResponse({
-    success: !result.error && !pullRes.error,
+    success: ok,
     ...result,
     pulled: !!pullRes.pulled,
     pulledCount: pullRes.dossierCount || 0,
@@ -756,7 +847,7 @@ async function handleFlagSyncSuspect(payload, sendResponse) {
     syncStatus: "suspected_unsynced",
     syncSuspectReason: reason,
   });
-  await enqueueCreatedEvents([evt]);
+  await enqueueCreatedEvents([evt], { immediate: true });
   sendResponse({ success: true, dossierId: id });
 }
 
@@ -828,7 +919,7 @@ async function handleClaimOpenedDossier(payload, sendResponse) {
         source: "auto_list",
       });
       if (res.applied && res.events.length > 0) {
-        await enqueueCreatedEvents(res.events);
+        await enqueueCreatedEvents(res.events, { immediate: true });
       }
     }
   }
