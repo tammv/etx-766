@@ -21,19 +21,11 @@ function createDossierEvent(params) {
     type: "dossier_transition",
     eventId: generateEventId(),
     dossierCode: (params.dossierCode || "").trim(),
-    procedureCode: params.procedureCode || "",
-    softwareId: params.softwareId || "btp-hotich",
-    unitId: params.unitId || "nhs",
-    officerId: params.officerId || "can-bo-mot-cua",
-    username: params.officerName || params.officerId || "",
-    role: params.role || "officer",
+    procedureCode: String(params.procedureCode || "").trim(),
     fromStatus: Number(params.fromStatus) || 1,
     toStatus: Number(params.toStatus) || 2,
-    actionLabel: params.actionLabel || "",
     source: params.source || "auto_click",
-    assignee: params.assignee || "",
     hasFee: !isFeeFree,
-    feeAmount: isFeeFree ? 0 : (Number(params.feeAmount) || 0),
     paymentStatus: isFeeFree
       ? "not_applicable"
       : (params.paymentStatus || "unpaid"),
@@ -45,13 +37,7 @@ function createDossierEvent(params) {
       params.savedToRepo || (params.kpiFlags && params.kpiFlags.savedToRepo)
     ),
     syncStatus: params.syncStatus || "ok",
-    syncSuspectReason: params.syncSuspectReason || "",
-    kpiFlags: {
-      ...(params.kpiFlags || {}),
-      feeExempt: isFeeFree,
-    },
     dueDate: params.dueDate || null,
-    scoreSnapshot: params.scoreSnapshot || null,
     timestamp: params.timestamp || nowIso,
   };
 }
