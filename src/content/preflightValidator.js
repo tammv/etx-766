@@ -577,7 +577,7 @@ function buildSoftWarnHint(statusCode, norm, actionName) {
     return "⚠️ Nhắc nhẹ 766: Kiểm tra đã scan/đính kèm file giấy tờ đầu vào & tra cứu CSDL dân cư.";
   }
   if (statusCode === 5 || norm.includes("bổ sung")) {
-    return "⚠️ Nhắc nhẹ 766: Chỉ yêu cầu bổ sung tối đa 01 lần (tránh vi phạm R4b mất điểm tiến độ).";
+    return "⚠️ Nhắc nhẹ 766: Chỉ nên yêu cầu bổ sung tối đa 01 lần để tránh mất điểm tiến độ.";
   }
   if (statusCode === 6 || norm.includes("thanh toán") || norm.includes("thu phí")) {
     return "⚠️ Nhắc nhẹ 766: Ưu tiên tạo mã QR Thanh toán trực tuyến (tránh chọn Tiền mặt).";

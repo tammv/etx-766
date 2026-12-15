@@ -296,7 +296,7 @@ function buildStatsFromRemoteOverview(remote) {
   }));
   const warningDossiers = (remote.slaAlerts || []).map((a) => ({
     id: a.dossierCode,
-    reason: `${a.rule}: ${a.message}`,
+    reason: a.message,
     time: new Date().toLocaleTimeString("vi-VN"),
     cutoffAfter15: false,
     deadlineReminder: a.severity === "danger"
@@ -500,7 +500,7 @@ function evaluateSingleDossierSla(record, nowMs) {
       rule: "R4b",
       severity: "danger",
       dossierCode: record.dossierId,
-      message: `Bổ sung lần ${record.supplementCount} (vi phạm R4b)`,
+      message: `Bổ sung lần ${record.supplementCount} (vượt giới hạn 1 lần)`,
     });
   }
   return { heldHours, hoursToDue, alerts };

@@ -392,7 +392,7 @@ function checkDueTodayInRow(row, text, dossierId) {
     tag.style = "background:#fef3c7;color:#b45309;border:1px solid #fcd34d;" +
       "padding:2px 6px;border-radius:4px;font-size:11px;font-weight:700;" +
       "margin-left:6px;display:inline-block;";
-    tag.title = "Luật 766 R4a: Hồ sơ đến hạn hôm nay, cần hoàn thành và " +
+    tag.title = "Hồ sơ đến hạn hôm nay, cần hoàn thành và " +
       "chuyển Mã 9 trước 17h00 để không bị tính quá hạn!";
     dueCell.appendChild(tag);
 
