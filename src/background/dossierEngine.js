@@ -448,6 +448,36 @@ function resolveEndHoldMs(record, nowMs) {
   return nowMs;
 }
 
+const SAME_DAY_TTHC = new Set([
+  "1.001193",
+  "2.000815",
+  "2.000884",
+  "2.000992",
+  "1.000656",
+  "1.000894",
+  "1.000635",
+]);
+
+function resolveDefaultDueMs(record, startMs) {
+  if (record.dueDate) {
+    const parsed = Date.parse(record.dueDate);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  const isSameDay =
+    SAME_DAY_TTHC.has(String(record.procedureCode || "")) ||
+    (Number(record.workingDayLimit) || 1) <= 1;
+  if (isSameDay) {
+    const vn = new Date(startMs + 7 * 3600 * 1000);
+    const y = vn.getUTCFullYear();
+    const m = vn.getUTCMonth();
+    const d = vn.getUTCDate();
+    return vn.getUTCHours() < 15
+      ? Date.UTC(y, m, d, 10, 0, 0)
+      : Date.UTC(y, m, d + 1, 5, 0, 0);
+  }
+  return startMs + (Number(record.workingDayLimit) || 3) * 24 * 3600 * 1000;
+}
+
 function computeDossierMetrics(record, nowMs) {
   const startMs = resolveReceptionMs(record, nowMs);
   const endMs = resolveEndHoldMs(record, nowMs);
@@ -455,13 +485,8 @@ function computeDossierMetrics(record, nowMs) {
     0,
     Math.round(((endMs - startMs) / 3600000) * 10) / 10
   );
-  let hoursToDue = null;
-  if (record.dueDate) {
-    const dueMs = Date.parse(record.dueDate);
-    if (!Number.isNaN(dueMs)) {
-      hoursToDue = Math.round(((dueMs - nowMs) / 3600000) * 10) / 10;
-    }
-  }
+  const dueMs = resolveDefaultDueMs(record, startMs);
+  const hoursToDue = Math.round(((dueMs - nowMs) / 3600000) * 10) / 10;
   return { heldHours, hoursToDue };
 }
 
@@ -476,22 +501,23 @@ function evaluateSingleDossierSla(record, nowMs) {
       message: `Mã 1 tồn ${heldHours}h (>24h chưa tiếp nhận)`,
     });
   }
-  if (record.currentStatus === 4 && hoursToDue !== null) {
+  if (record.currentStatus >= 2 && record.currentStatus < 9 && hoursToDue !== null) {
     const limitDays = Number(record.workingDayLimit) || 1;
-    const threshold = limitDays <= 1 ? 2 : 24;
+    const isSameDay = SAME_DAY_TTHC.has(String(record.procedureCode || "")) || limitDays <= 1;
+    const threshold = isSameDay ? 2 : 24;
     if (hoursToDue <= 0) {
       alerts.push({
         rule: "R4a",
         severity: "danger",
         dossierCode: record.dossierId,
-        message: `Mã 4 đã quá hạn ${Math.abs(hoursToDue)}h`,
+        message: `Quá hạn ${Math.abs(hoursToDue)}h (đang ở Mã ${record.currentStatus})`,
       });
     } else if (hoursToDue <= threshold) {
       alerts.push({
         rule: "R4a",
         severity: "warn",
         dossierCode: record.dossierId,
-        message: `Mã 4 sắp đến hạn (còn ${hoursToDue}h, ngưỡng ≤${threshold}h)`,
+        message: `Sắp đến hạn (còn ${hoursToDue}h)`,
       });
     }
   }
