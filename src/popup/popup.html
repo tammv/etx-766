@@ -260,9 +260,18 @@
           <div id="device-auth-status" style="color:#1e40af;font-weight:700;line-height:1.35;">🔗 Chưa kết nối máy với hệ thống phường</div>
           <button id="btn-toggle-rebind" type="button" style="display:none;background:#fff;color:#0369a1;border:1px solid #93c5fd;border-radius:5px;padding:2px 7px;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;">Đổi mã</button>
         </div>
-        <div id="device-auth-input-row" style="display:flex;gap:5px;margin-top:6px;">
-          <input type="text" id="activation-code-input" placeholder="Nhập mã kết nối do Lãnh đạo cấp..." style="flex:1;padding:5px 8px;font-size:11px;border:1px solid #93c5fd;border-radius:5px;background:#fff;" />
-          <button id="btn-activate-device" class="btn btn-primary" style="padding:5px 10px;font-size:11px;white-space:nowrap;">Kết nối</button>
+        <div id="device-auth-input-row" style="margin-top:6px;">
+          <div style="display:flex;gap:5px;margin-bottom:5px;">
+            <input type="text" id="activation-code-input" placeholder="Nhập mã kết nối do Lãnh đạo cấp..." style="flex:1;padding:5px 8px;font-size:11px;border:1px solid #93c5fd;border-radius:5px;background:#fff;" />
+            <button id="btn-activate-device" class="btn btn-primary" style="padding:5px 10px;font-size:11px;white-space:nowrap;">Kết nối</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;font-size:10px;color:#334155;">
+            <span>Môi trường:</span>
+            <select id="activation-env-select" style="flex:1;padding:3px 6px;font-size:10.5px;border:1px solid #bfdbfe;border-radius:4px;background:#fff;">
+              <option value="prod">Production</option>
+              <option value="dev">Dev</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -337,14 +346,14 @@
       <div id="server-settings-box" style="display:none;margin-top:8px;padding:7px 9px;background:#f8fafc;border:1px dashed #94a3b8;border-radius:7px;">
         <div style="font-size:10.5px;font-weight:700;color:#334155;margin-bottom:4px;">⚙️ Môi trường máy chủ (Kỹ thuật)</div>
         <select id="backend-env-select" style="width:100%;box-sizing:border-box;padding:5px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;">
-          <option value="dev">Dev (localhost:3000)</option>
-          <option value="prod">Production Đà Nẵng (hccd.danang.gov.vn)</option>
+          <option value="prod">Production</option>
+          <option value="dev">Dev</option>
         </select>
         <select id="guard-mode-select" style="width:100%;box-sizing:border-box;margin-top:5px;padding:5px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;">
           <option value="soft">🟢 Nhắc nhẹ không chặn (Khuyên dùng khi quầy đông)</option>
           <option value="strict">🛡️ Tiền kiểm chặn chặt (Yêu cầu xác nhận)</option>
         </select>
-        <input type="hidden" id="backend-sync-url" value="http://localhost:3000/api/ext766/events" />
+        <input type="hidden" id="backend-sync-url" value="https://hccd.danang.gov.vn/svc/ms/canbo/api/ext766/events" />
       </div>
 
       <!-- 6. CHỌN DỊCH VỤ PHỤ TRÁCH ĐỂ TẢI KỊCH BẢN -->

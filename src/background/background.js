@@ -374,7 +374,10 @@ function resolveStatusCodeFromEvent(eventData) {
   return 0;
 }
 
-function canApplyTransition(record, statusCode, source) {
+function canApplyTransition(record, statusCode, source, forceOverride) {
+  if (forceOverride) {
+    return { allowed: true, isUpgradeOnly: false };
+  }
   if (record.locked && statusCode !== record.currentStatus) {
     return {
       allowed: false,
@@ -423,14 +426,19 @@ function recordStatusOnDossier(dossierStates, payload) {
     transitions: {},
     timeline: [],
   };
-  const check = canApplyTransition(record, statusCode, source);
+  const check = canApplyTransition(
+    record,
+    statusCode,
+    source,
+    Boolean(payload.forceOverride)
+  );
   if (!check.allowed) {
     return { applied: false, ...check, record, events: [] };
   }
   const prevStatus = record.currentStatus;
   const createdEvents = [];
   let inferredCode9 = false;
-  if (statusCode === 10 && !record.transitions[9]) {
+  if (statusCode === 10 && !record.transitions[9] && !payload.forceOverride) {
     const t9 = payload.inferredApprovalTime || nowIso;
     record.transitions[9] = {
       source: "auto_inferred",
@@ -456,13 +464,20 @@ function recordStatusOnDossier(dossierStates, payload) {
     note: payload.note || "",
   };
   syncDossierMetadata(record, payload, statusCode, nowIso);
+  if (statusCode >= 2 && (record.digitizedCount || 0) === 0) {
+    record.digitizedCount = 1;
+  }
   record.currentStatus = statusCode;
   if (TERMINAL_STATUS_CODES.has(statusCode)) {
     record.locked = true;
+  } else if (payload.forceOverride) {
+    record.locked = false;
   }
   const mainEvt = createDossierEvent({
     ...payload,
     dossierCode: id,
+    procedureCode: record.procedureCode || payload.procedureCode || "",
+    digitizedCount: record.digitizedCount || 0,
     fromStatus: inferredCode9 ? 9 : prevStatus,
     toStatus: statusCode,
     actionLabel: payload.actionLabel || `Chuyển Mã ${statusCode}`,
@@ -492,9 +507,7 @@ function applyStatsForEvent(stats, eventData, statusCode, dossierRecord) {
     if (!isFeeFree) {
       stats.feeRequiredCount = (stats.feeRequiredCount || 0) + 1;
     }
-    if (eventData.isDigitized || (eventData.digitizedCount || 0) > 0) {
-      stats.digitizedReceived += 1;
-    }
+    stats.digitizedReceived += 1;
     if (eventData.isOnline) stats.onlineDossiers += 1;
     if (
       !isFeeFree &&
@@ -649,10 +662,10 @@ async function handleManualUpdateStatus(payload, sendResponse) {
   const id = (payload && payload.dossierId || "").trim();
   const statusCode = Number(payload && payload.statusCode);
   const note = (payload && payload.note || "").trim();
-  if (!id || (statusCode !== 9 && statusCode !== 10)) {
+  if (!id || !Number.isInteger(statusCode) || statusCode < 1 || statusCode > 10) {
     sendResponse({
       success: false,
-      message: "Vui lòng nhập Mã hồ sơ và chọn Mã 9 hoặc Mã 10.",
+      message: "Vui lòng nhập Mã hồ sơ và chọn Mã trạng thái hợp lệ (1–10).",
     });
     return;
   }
@@ -669,24 +682,33 @@ async function handleManualUpdateStatus(payload, sendResponse) {
     statusCode,
     officerId: officerInfo.name || "can-bo-mot-cua",
     unitId: officerInfo.ward || "UBND phường Ngũ Hành Sơn",
-    actionLabel: `Cập nhật thủ công Mã ${statusCode}`,
+    actionLabel: `Cán bộ cập nhật Mã ${statusCode}`,
     source: "manual_officer",
-    note: note || "Cán bộ cập nhật thủ công",
+    note: note || "Cán bộ điều chỉnh mã trạng thái",
+    forceOverride: true,
   });
   if (!res.applied) {
     sendResponse({ success: false, message: res.reason });
     return;
   }
-  if (!res.isUpgradeOnly) {
+  const eventType =
+    statusCode === 2
+      ? "RECEIVE_SUCCESS"
+      : statusCode === 6
+        ? "PAYMENT_SUCCESS"
+        : statusCode >= 9
+          ? "COMPLETE_SUCCESS"
+          : `STATUS_${statusCode}`;
+  if (!res.isUpgradeOnly && (statusCode === 2 || statusCode === 6 || statusCode >= 9)) {
     applyStatsForEvent(
       stats,
-      { type: "COMPLETE_SUCCESS", isOnTime: true },
+      { type: eventType, isOnTime: true, isDigitized: statusCode >= 2 },
       statusCode,
       res.record
     );
     appendRecentDossier(
       stats,
-      { dossierId: id, type: "COMPLETE_SUCCESS", source: "manual_officer", note },
+      { dossierId: id, type: eventType, source: "manual_officer", note },
       statusCode
     );
   }
@@ -883,7 +905,7 @@ async function handleClaimOpenedDossier(payload, sendResponse) {
         payload.hasFee === false
           ? "not_applicable"
           : (payload.paymentStatus || "unpaid"),
-      digitizedCount: Number(payload.digitizedCount) || 0,
+      digitizedCount: Math.max(Number(payload.digitizedCount) || 0, initStatus >= 2 ? 1 : 0),
       hasSignedResult: Boolean(payload.hasSignedResult),
       savedToRepo: Boolean(payload.savedToRepo),
       supplementCount: 0,

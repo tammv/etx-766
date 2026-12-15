@@ -193,31 +193,59 @@ function updateDashboardLinkFromUrl(eventsUrl, explicitWebUrl) {
   }
 }
 
+function applySelectedEnvironment(envKey, persist) {
+  const key = envKey === "dev" ? "dev" : "prod";
+  const preset = ENV_PRESETS[key];
+  const urlInput = document.getElementById("backend-sync-url");
+  const envSelect = document.getElementById("backend-env-select");
+  const actEnvSelect = document.getElementById("activation-env-select");
+  if (urlInput) urlInput.value = preset.eventsUrl;
+  if (envSelect) envSelect.value = key;
+  if (actEnvSelect) actEnvSelect.value = key;
+  updateDashboardLinkFromUrl(preset.eventsUrl, preset.webUrl);
+  if (persist) {
+    chrome.storage.local.set({
+      ETX_766_CONFIG: { backendSyncUrl: preset.eventsUrl },
+    });
+  }
+}
+
+function detectEnvFromActiveTab(callback) {
+  if (!chrome.tabs || !chrome.tabs.query) {
+    callback("prod");
+    return;
+  }
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    const url = (tabs && tabs[0] && tabs[0].url) ? tabs[0].url.toLowerCase() : "";
+    if (url.includes("localhost") || url.includes("127.0.0.1")) {
+      callback("dev");
+    } else {
+      callback("prod");
+    }
+  });
+}
+
 function setupEventQueueSync() {
   const btn = document.getElementById("btn-sync-event-queue");
   const urlInput = document.getElementById("backend-sync-url");
   const envSelect = document.getElementById("backend-env-select");
+  const actEnvSelect = document.getElementById("activation-env-select");
   const msgEl = document.getElementById("sync-queue-msg");
   if (!btn) return;
   chrome.storage.local.get("ETX_766_CONFIG", (store) => {
     const saved = store.ETX_766_CONFIG && store.ETX_766_CONFIG.backendSyncUrl;
     const isOldMock = saved && saved.includes("localhost:8766");
-    if (saved && !isOldMock && urlInput) {
-      urlInput.value = saved;
-      if (envSelect) envSelect.value = detectEnvKey(saved);
-      updateDashboardLinkFromUrl(saved);
+    if (saved && !isOldMock) {
+      applySelectedEnvironment(detectEnvKey(saved), false);
+    } else {
+      detectEnvFromActiveTab((detected) => applySelectedEnvironment(detected, false));
     }
   });
-  if (envSelect && urlInput) {
-    envSelect.onchange = () => {
-      const preset = ENV_PRESETS[envSelect.value];
-      if (!preset) return;
-      urlInput.value = preset.eventsUrl;
-      updateDashboardLinkFromUrl(preset.eventsUrl, preset.webUrl);
-      chrome.storage.local.set({
-        ETX_766_CONFIG: { backendSyncUrl: preset.eventsUrl },
-      });
-    };
+  if (envSelect) {
+    envSelect.onchange = () => applySelectedEnvironment(envSelect.value, true);
+  }
+  if (actEnvSelect) {
+    actEnvSelect.onchange = () => applySelectedEnvironment(actEnvSelect.value, true);
   }
   btn.onclick = () => {
     const syncUrl = urlInput ? urlInput.value.trim() : "";
@@ -257,7 +285,7 @@ function setupDeviceActivation() {
   if (rebindBtn && inputRow) {
     rebindBtn.onclick = () => {
       const hidden = inputRow.style.display === "none";
-      inputRow.style.display = hidden ? "flex" : "none";
+      inputRow.style.display = hidden ? "block" : "none";
       rebindBtn.innerText = hidden ? "Ẩn" : "Đổi mã";
     };
   }
@@ -271,7 +299,7 @@ function setupDeviceActivation() {
       statusEl.style.color = "#b91c1c";
       statusEl.innerText =
         `🔴 Máy của ${auth.officer.name} đã tạm ngưng — vui lòng nhập mã mới`;
-      if (inputRow) inputRow.style.display = "flex";
+      if (inputRow) inputRow.style.display = "block";
       if (rebindBtn) rebindBtn.style.display = "none";
       return;
     }
@@ -298,10 +326,14 @@ function setupDeviceActivation() {
   btn.onclick = () => {
     const code = codeInput ? codeInput.value.trim() : "";
     if (!code) return;
+    const actEnvSelect = document.getElementById("activation-env-select");
+    if (actEnvSelect) {
+      applySelectedEnvironment(actEnvSelect.value, true);
+    }
     const rawUrl = urlInput ? urlInput.value.trim() : "";
     const baseUrl = rawUrl
       ? rawUrl.replace(/\/(ext\/)?events\/?$/i, "")
-      : "http://localhost:3000/api/ext766";
+      : ENV_PRESETS.prod.eventsUrl.replace(/\/events$/i, "");
     chrome.runtime.sendMessage(
       { action: "ACTIVATE_DEVICE", data: { baseUrl, code } },
       (res) => {

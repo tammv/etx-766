@@ -3,7 +3,7 @@
 const STORAGE_EVENT_QUEUE = "ETX_766_EVENT_QUEUE";
 const STORAGE_OFFICER_INFO = "ETX_766_OFFICER_INFO";
 const STORAGE_DEVICE_AUTH = "ETX_766_DEVICE_AUTH";
-const DEFAULT_HCCCD_BASE_URL = "http://localhost:3000/api/ext766";
+const DEFAULT_HCCCD_BASE_URL = "https://hccd.danang.gov.vn/svc/ms/canbo/api/ext766";
 const MAX_QUEUE_SIZE = 500;
 
 function generateEventId() {
@@ -424,13 +424,36 @@ async function flushEventQueue(backendSyncUrl, deviceKey) {
   }
 }
 
+function resolveReceptionMs(record, nowMs) {
+  const t2 = record.transitions && record.transitions[2] && record.transitions[2].timestamp;
+  if (t2 && !Number.isNaN(Date.parse(t2))) return Date.parse(t2);
+  const tl = Array.isArray(record.timeline) ? record.timeline : [];
+  const step2 = tl.find((s) => Number(s.toStatus) === 2) ||
+    tl.find((s) => Number(s.toStatus) >= 2) ||
+    tl[0];
+  if (step2 && step2.timestamp && !Number.isNaN(Date.parse(step2.timestamp))) {
+    return Date.parse(step2.timestamp);
+  }
+  return record.statusEnteredAt ? Date.parse(record.statusEnteredAt) : nowMs;
+}
+
+function resolveEndHoldMs(record, nowMs) {
+  if (Number(record.currentStatus) >= 9) {
+    const tDone =
+      (record.transitions && record.transitions[10] && record.transitions[10].timestamp) ||
+      (record.transitions && record.transitions[9] && record.transitions[9].timestamp) ||
+      record.updatedAt;
+    if (tDone && !Number.isNaN(Date.parse(tDone))) return Date.parse(tDone);
+  }
+  return nowMs;
+}
+
 function computeDossierMetrics(record, nowMs) {
-  const enteredMs = record.statusEnteredAt
-    ? Date.parse(record.statusEnteredAt)
-    : nowMs;
+  const startMs = resolveReceptionMs(record, nowMs);
+  const endMs = resolveEndHoldMs(record, nowMs);
   const heldHours = Math.max(
     0,
-    Math.round(((nowMs - enteredMs) / 3600000) * 10) / 10
+    Math.round(((endMs - startMs) / 3600000) * 10) / 10
   );
   let hoursToDue = null;
   if (record.dueDate) {
