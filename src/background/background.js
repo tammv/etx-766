@@ -464,6 +464,10 @@ function recordStatusOnDossier(dossierStates, payload) {
     note: payload.note || "",
   };
   syncDossierMetadata(record, payload, statusCode, nowIso);
+  if (statusCode === 6 || (record.transitions && record.transitions[6])) {
+    record.hasFee = true;
+    record.paymentStatus = "paid";
+  }
   if (statusCode >= 2 && (record.digitizedCount || 0) === 0) {
     record.digitizedCount = 1;
   }
@@ -477,6 +481,8 @@ function recordStatusOnDossier(dossierStates, payload) {
     ...payload,
     dossierCode: id,
     procedureCode: record.procedureCode || payload.procedureCode || "",
+    hasFee: record.hasFee,
+    paymentStatus: record.paymentStatus || payload.paymentStatus || "unpaid",
     digitizedCount: record.digitizedCount || 0,
     fromStatus: inferredCode9 ? 9 : prevStatus,
     toStatus: statusCode,

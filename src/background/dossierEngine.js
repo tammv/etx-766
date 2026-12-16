@@ -79,6 +79,13 @@ function syncDossierMetadata(record, payload, statusCode, nowIso) {
   ) {
     record.paymentStatus = payload.paymentStatus;
   }
+  if (
+    statusCode === 6 ||
+    (record.transitions && record.transitions[6])
+  ) {
+    record.hasFee = true;
+    record.paymentStatus = "paid";
+  }
   if (Number(payload.digitizedCount) > 0) {
     record.digitizedCount = Math.max(
       record.digitizedCount || 0,

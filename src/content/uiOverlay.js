@@ -474,12 +474,19 @@ function attachRecordButtonHandler(modal) {
   };
 }
 
+function hasPassedCode6(d) {
+  if (!d) return false;
+  if (Number(d.currentStatus) === 6) return true;
+  if (d.transitions && d.transitions[6]) return true;
+  return (d.timeline || []).some((st) => Number(st.toStatus) === 6);
+}
+
 function formatDossierPayBadge(d) {
+  if (d.paymentStatus === "paid" || hasPassedCode6(d)) {
+    return `<span style="background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;">Đã thanh toán</span>`;
+  }
   if (d.paymentStatus === "not_applicable" || d.hasFee === false) {
     return `<span style="background:#e0f2fe;color:#0369a1;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;">Miễn phí</span>`;
-  }
-  if (d.paymentStatus === "paid") {
-    return `<span style="background:#dcfce7;color:#15803d;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;">Đã TT</span>`;
   }
   if (d.paymentStatus === "qr_pending") {
     return `<span style="background:#fef3c7;color:#92400e;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:600;">Chờ QR</span>`;
@@ -627,10 +634,11 @@ function matchesDossierModalFilter(d, state) {
   if (state.chip === "sync" && d.syncStatus !== "suspected_unsynced") {
     return false;
   }
-  const isFree = d.paymentStatus === "not_applicable" || d.hasFee === false;
+  const isPaid = d.paymentStatus === "paid" || hasPassedCode6(d);
+  const isFree = !isPaid && (d.paymentStatus === "not_applicable" || d.hasFee === false);
   if (state.pay === "free" && !isFree) return false;
-  if (state.pay === "paid" && d.paymentStatus !== "paid") return false;
-  if (state.pay === "unpaid" && (isFree || d.paymentStatus === "paid")) {
+  if (state.pay === "paid" && !isPaid) return false;
+  if (state.pay === "unpaid" && (isFree || isPaid)) {
     return false;
   }
   const digCnt = Number(d.digitizedCount) || 0;
@@ -707,6 +715,10 @@ function bindDossierListModalEvents(modal, allDossiers) {
               const target = allDossiers.find((x) => x.dossierId === id);
               if (target) {
                 target.currentStatus = nextCode;
+                if (nextCode === 6) {
+                  target.hasFee = true;
+                  target.paymentStatus = "paid";
+                }
                 if (nextCode >= 2 && (target.digitizedCount || 0) === 0) {
                   target.digitizedCount = 1;
                 }
