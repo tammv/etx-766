@@ -849,10 +849,12 @@ function showScoreDetailModal(scoreResult) {
       const list = Object.values(map).map((d) => ({
         ...d,
         _urgentMessage:
-          alertMap[d.dossierId] ||
-          (d.hoursToDue !== null && d.hoursToDue !== undefined && d.hoursToDue <= 0
-            ? `Quá hạn ${Math.abs(d.hoursToDue)}h`
-            : ""),
+          Number(d.currentStatus) >= 9
+            ? ""
+            : alertMap[d.dossierId] ||
+              (d.hoursToDue !== null && d.hoursToDue !== undefined && d.hoursToDue <= 0
+                ? `Quá hạn ${Math.abs(d.hoursToDue)}h`
+                : ""),
       })).sort((x, y) =>
         String(y.updatedAt || "").localeCompare(String(x.updatedAt || ""))
       );

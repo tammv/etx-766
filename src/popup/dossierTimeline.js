@@ -128,7 +128,12 @@ function updateDossierSummaryCounters(dossierStates, slaAlerts) {
   const cutoff24h = Date.now() - 24 * 60 * 60 * 1000;
   let recentCount = 0;
   items.forEach((d) => {
-    if (d.hoursToDue !== null && d.hoursToDue !== undefined && d.hoursToDue <= 0) {
+    if (
+      Number(d.currentStatus) < 9 &&
+      d.hoursToDue !== null &&
+      d.hoursToDue !== undefined &&
+      d.hoursToDue <= 0
+    ) {
       urgentIds.add(d.dossierId);
     }
     const ts = new Date(d.updatedAt || d.statusEnteredAt || 0).getTime();

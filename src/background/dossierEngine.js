@@ -493,7 +493,8 @@ function computeDossierMetrics(record, nowMs) {
     Math.round(((endMs - startMs) / 3600000) * 10) / 10
   );
   const dueMs = resolveDefaultDueMs(record, startMs);
-  const hoursToDue = Math.round(((dueMs - nowMs) / 3600000) * 10) / 10;
+  const refMs = Number(record.currentStatus) >= 9 ? endMs : nowMs;
+  const hoursToDue = Math.round(((dueMs - refMs) / 3600000) * 10) / 10;
   return { heldHours, hoursToDue };
 }
 

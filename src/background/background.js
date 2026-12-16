@@ -373,7 +373,12 @@ function recalculateStatsFromDossiers(dossierStates, existingStats) {
         onlinePayments += 1;
       }
     }
-    const hasOverdue = (d.slaAlerts || []).some((a) => a.severity === "danger");
+    const hasOverdue =
+      (d.slaAlerts || []).some((a) => a.severity === "danger") ||
+      (Number(d.currentStatus) >= 9 &&
+        d.hoursToDue !== null &&
+        d.hoursToDue !== undefined &&
+        d.hoursToDue < 0);
     if ((Number(d.currentStatus) || 0) >= 9) {
       totalCompleted += 1;
       if (!hasOverdue) onTimeCompleted += 1;
