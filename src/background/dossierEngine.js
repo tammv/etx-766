@@ -81,7 +81,10 @@ function syncDossierMetadata(record, payload, statusCode, nowIso) {
   }
   if (
     statusCode === 6 ||
-    (record.transitions && record.transitions[6])
+    (record.transitions && record.transitions[6]) ||
+    (statusCode === 10 &&
+      record.hasFee !== false &&
+      record.paymentStatus !== "not_applicable")
   ) {
     record.hasFee = true;
     record.paymentStatus = "paid";

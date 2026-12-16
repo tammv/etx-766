@@ -476,9 +476,12 @@ function attachRecordButtonHandler(modal) {
 
 function hasPassedCode6(d) {
   if (!d) return false;
-  if (Number(d.currentStatus) === 6) return true;
+  const st = Number(d.currentStatus) || 0;
+  const isFeeFree = d.hasFee === false || d.paymentStatus === "not_applicable";
+  if (st === 6) return true;
+  if (st === 10 && !isFeeFree) return true;
   if (d.transitions && d.transitions[6]) return true;
-  return (d.timeline || []).some((st) => Number(st.toStatus) === 6);
+  return (d.timeline || []).some((stItem) => Number(stItem.toStatus) === 6);
 }
 
 function formatDossierPayBadge(d) {
@@ -715,7 +718,10 @@ function bindDossierListModalEvents(modal, allDossiers) {
               const target = allDossiers.find((x) => x.dossierId === id);
               if (target) {
                 target.currentStatus = nextCode;
-                if (nextCode === 6) {
+                const isFeeFree =
+                  target.hasFee === false ||
+                  target.paymentStatus === "not_applicable";
+                if (nextCode === 6 || (nextCode === 10 && !isFeeFree)) {
                   target.hasFee = true;
                   target.paymentStatus = "paid";
                 }
@@ -834,6 +840,22 @@ function showScoreDetailModal(scoreResult) {
       showReloadPrompt();
       return;
     }
+    chrome.runtime.sendMessage({ action: "GET_STATS" }, (stRes) => {
+      if (chrome.runtime.lastError || !stRes || !stRes.scoreResult) return;
+      const freshTotal = stRes.scoreResult.total > 0
+        ? stRes.scoreResult.total.toFixed(2)
+        : "86.00";
+      if (tabScore) {
+        tabScore.innerText = `📊 Chi tiết điểm 766 (${freshTotal}/86đ)`;
+      }
+      if (panelScore && stRes.scoreResult.breakdown) {
+        setSafeHtml(
+          panelScore,
+          buildScoreDetailModalHtml(freshTotal, stRes.scoreResult.breakdown)
+        );
+      }
+      showFloatingHud(stRes.scoreResult);
+    });
     chrome.runtime.sendMessage({ action: "GET_DOSSIER_STATES" }, (res) => {
       if (chrome.runtime.lastError || !res) {
         showReloadPrompt();

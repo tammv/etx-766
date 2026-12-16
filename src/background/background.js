@@ -336,7 +336,10 @@ async function handleDeleteWorkflow(code, sendResponse) {
 
 function hasRecordPassedCode6(d) {
   if (!d) return false;
-  if (Number(d.currentStatus) === 6) return true;
+  const st = Number(d.currentStatus) || 0;
+  const isFeeFree = d.hasFee === false || d.paymentStatus === "not_applicable";
+  if (st === 6) return true;
+  if (st === 10 && !isFeeFree) return true;
   if (d.transitions && d.transitions[6]) return true;
   return (d.timeline || []).some((s) => Number(s.toStatus) === 6);
 }
@@ -527,7 +530,13 @@ function recordStatusOnDossier(dossierStates, payload) {
     note: payload.note || "",
   };
   syncDossierMetadata(record, payload, statusCode, nowIso);
-  if (statusCode === 6 || (record.transitions && record.transitions[6])) {
+  if (
+    statusCode === 6 ||
+    (record.transitions && record.transitions[6]) ||
+    (statusCode === 10 &&
+      record.hasFee !== false &&
+      record.paymentStatus !== "not_applicable")
+  ) {
     record.hasFee = true;
     record.paymentStatus = "paid";
   }
