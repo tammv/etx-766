@@ -334,31 +334,89 @@ async function handleDeleteWorkflow(code, sendResponse) {
   sendResponse({ success: true, remaining: Object.keys(current).length });
 }
 
+function hasRecordPassedCode6(d) {
+  if (!d) return false;
+  if (Number(d.currentStatus) === 6) return true;
+  if (d.transitions && d.transitions[6]) return true;
+  return (d.timeline || []).some((s) => Number(s.toStatus) === 6);
+}
+
+function recalculateStatsFromDossiers(dossierStates, existingStats) {
+  const base = { ...(existingStats || getInitialStats()) };
+  const validList = Object.entries(dossierStates || {})
+    .filter(([id, rec]) => isValidStoredDossierId(id) && rec)
+    .map(([, rec]) => rec);
+  if (validList.length === 0) return base;
+
+  const { dossiers } = evaluateAllDossierSla(dossierStates || {});
+  let totalReceived = 0;
+  let digitizedReceived = 0;
+  let onlineDossiers = 0;
+  let feeRequiredCount = 0;
+  let onlinePayments = 0;
+  let totalCompleted = 0;
+  let onTimeCompleted = 0;
+
+  for (const d of Object.values(dossiers || {})) {
+    if (!d || !isValidStoredDossierId(d.dossierId)) continue;
+    totalReceived += 1;
+    onlineDossiers += 1;
+    if ((Number(d.digitizedCount) || 0) > 0 || (Number(d.currentStatus) || 0) >= 2) {
+      digitizedReceived += 1;
+    }
+    const passed6 = hasRecordPassedCode6(d);
+    const isFeeFree =
+      !passed6 && (d.hasFee === false || d.paymentStatus === "not_applicable");
+    if (!isFeeFree) {
+      feeRequiredCount += 1;
+      if (passed6 || d.paymentStatus === "paid" || d.paymentStatus === "qr_pending") {
+        onlinePayments += 1;
+      }
+    }
+    const hasOverdue = (d.slaAlerts || []).some((a) => a.severity === "danger");
+    if ((Number(d.currentStatus) || 0) >= 9) {
+      totalCompleted += 1;
+      if (!hasOverdue) onTimeCompleted += 1;
+    }
+  }
+  if (totalCompleted === 0 && totalReceived > 0) {
+    const overdueCnt = Object.values(dossiers || {}).filter((d) =>
+      (d.slaAlerts || []).some((a) => a.severity === "danger")
+    ).length;
+    totalCompleted = totalReceived;
+    onTimeCompleted = Math.max(0, totalReceived - overdueCnt);
+  }
+  return {
+    ...base,
+    totalReceived,
+    digitizedReceived,
+    onlineDossiers,
+    feeRequiredCount,
+    onlinePayments,
+    totalCompleted,
+    onTimeCompleted,
+  };
+}
+
 async function handleGetStats(sendResponse) {
-  const data = await chrome.storage.local.get(STORAGE_STATS);
-  const rawStats = data[STORAGE_STATS] || getInitialStats();
-  let dirty = false;
+  const data = await chrome.storage.local.get([
+    STORAGE_STATS,
+    STORAGE_DOSSIER_STATES,
+  ]);
+  const dossierStates = data[STORAGE_DOSSIER_STATES] || {};
+  let rawStats = data[STORAGE_STATS] || getInitialStats();
+  rawStats = recalculateStatsFromDossiers(dossierStates, rawStats);
   if (Array.isArray(rawStats.recentDossiers)) {
-    const filtered = rawStats.recentDossiers.filter((d) =>
+    rawStats.recentDossiers = rawStats.recentDossiers.filter((d) =>
       isValidStoredDossierId(d && (d.id || d.dossierId))
     );
-    if (filtered.length !== rawStats.recentDossiers.length) {
-      rawStats.recentDossiers = filtered;
-      dirty = true;
-    }
   }
   if (Array.isArray(rawStats.warningDossiers)) {
-    const filteredW = rawStats.warningDossiers.filter((w) =>
+    rawStats.warningDossiers = rawStats.warningDossiers.filter((w) =>
       isValidStoredDossierId(w && (w.id || w.dossierId))
     );
-    if (filteredW.length !== rawStats.warningDossiers.length) {
-      rawStats.warningDossiers = filteredW;
-      dirty = true;
-    }
   }
-  if (dirty) {
-    await chrome.storage.local.set({ [STORAGE_STATS]: rawStats });
-  }
+  await chrome.storage.local.set({ [STORAGE_STATS]: rawStats });
   const scoreResult = computeScoreBreakdown(rawStats);
   sendResponse({ success: true, stats: rawStats, scoreResult });
 }
@@ -644,13 +702,14 @@ async function handleLogEvent(eventData, sendResponse) {
       statusCode
     );
   }
-  const scoreResult = computeScoreBreakdown(stats);
+  const syncedStats = recalculateStatsFromDossiers(dossierStates, stats);
+  const scoreResult = computeScoreBreakdown(syncedStats);
   const enrichedEvents = (stateRes.events || []).map((evt) => ({
     ...evt,
     scoreSnapshot: scoreResult,
   }));
   await chrome.storage.local.set({
-    [STORAGE_STATS]: stats,
+    [STORAGE_STATS]: syncedStats,
     [STORAGE_DOSSIER_STATES]: dossierStates,
   });
   await enqueueCreatedEvents(enrichedEvents);
@@ -659,7 +718,7 @@ async function handleLogEvent(eventData, sendResponse) {
     applied: stateRes.applied,
     inferredCode9: !!stateRes.inferredCode9,
     reason: stateRes.reason || "",
-    stats,
+    stats: syncedStats,
     scoreResult,
   });
 }
@@ -718,17 +777,18 @@ async function handleManualUpdateStatus(payload, sendResponse) {
       statusCode
     );
   }
+  const syncedStats = recalculateStatsFromDossiers(dossierStates, stats);
   await chrome.storage.local.set({
-    [STORAGE_STATS]: stats,
+    [STORAGE_STATS]: syncedStats,
     [STORAGE_DOSSIER_STATES]: dossierStates,
   });
   await enqueueCreatedEvents(res.events, { immediate: true });
-  const scoreResult = computeScoreBreakdown(stats);
+  const scoreResult = computeScoreBreakdown(syncedStats);
   const extra = res.inferredCode9 ? " (đã tự bù mốc Mã 9)" : "";
   sendResponse({
     success: true,
     message: `Đã cập nhật ${id} ➔ Mã ${statusCode}${extra}.`,
-    stats,
+    stats: syncedStats,
     scoreResult,
     dossierStates,
   });
