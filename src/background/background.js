@@ -1139,4 +1139,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     handleGetDeviceAuth(sendResponse);
     return true;
   }
+  if (message.action === "GET_SIGNED_DASHBOARD_URL") {
+    requestSignedViewDashboardUrl(message.syncUrl).then(sendResponse);
+    return true;
+  }
 });

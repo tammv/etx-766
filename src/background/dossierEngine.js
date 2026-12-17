@@ -559,3 +559,33 @@ function evaluateAllDossierSla(dossierStates) {
   }
   return { dossiers: enriched, slaAlerts: alerts };
 }
+
+async function requestSignedViewDashboardUrl(syncUrl) {
+  const store = await chrome.storage.local.get([
+    STORAGE_DEVICE_AUTH,
+    "ETX_766_CONFIG",
+  ]);
+  const auth = store[STORAGE_DEVICE_AUTH];
+  if (!auth || !auth.deviceKey || auth.revoked) {
+    return { success: false, error: "not_activated" };
+  }
+  const rawUrl =
+    syncUrl ||
+    (store.ETX_766_CONFIG && store.ETX_766_CONFIG.backendSyncUrl) ||
+    `${DEFAULT_HCCCD_BASE_URL}/events`;
+  const base = rawUrl.replace(/\/(ext\/)?events\/?$/i, "").replace(/\/+$/, "");
+  try {
+    const resp = await fetch(`${base}/me/view-token`, {
+      method: "POST",
+      headers: {
+        Authorization: `Device ${auth.deviceKey}`,
+        "Content-Type": "application/json",
+      },
+    });
+    if (!resp.ok) return { success: false, error: `http_${resp.status}` };
+    const body = await resp.json();
+    return { success: true, dashboardUrl: body.dashboardUrl || "" };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}

@@ -252,6 +252,25 @@ function setupEventQueueSync() {
   if (actEnvSelect) {
     actEnvSelect.onchange = () => applySelectedEnvironment(actEnvSelect.value, true);
   }
+  const dashLink = document.getElementById("link-leader-dashboard");
+  if (dashLink) {
+    dashLink.onclick = (e) => {
+      e.preventDefault();
+      const syncUrl = urlInput ? urlInput.value.trim() : "";
+      chrome.runtime.sendMessage(
+        { action: "GET_SIGNED_DASHBOARD_URL", syncUrl },
+        (res) => {
+          const target =
+            (res && res.success && res.dashboardUrl) || dashLink.href;
+          if (chrome.tabs && chrome.tabs.create) {
+            chrome.tabs.create({ url: target });
+          } else {
+            window.open(target, "_blank");
+          }
+        }
+      );
+    };
+  }
   btn.onclick = () => {
     const syncUrl = urlInput ? urlInput.value.trim() : "";
     chrome.runtime.sendMessage(
