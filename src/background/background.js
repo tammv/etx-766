@@ -1143,4 +1143,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     requestSignedViewDashboardUrl(message.syncUrl).then(sendResponse);
     return true;
   }
+  if (message.action === "PUSH_BOCHISO_SNAPSHOT") {
+    pushBochisoSnapshotToBackend(message.data)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ success: false, error: err.message }));
+    return true;
+  }
 });

@@ -589,3 +589,44 @@ async function requestSignedViewDashboardUrl(syncUrl) {
     return { success: false, error: err.message };
   }
 }
+
+async function pushBochisoSnapshotToBackend(payload) {
+  const store = await chrome.storage.local.get([
+    STORAGE_DEVICE_AUTH,
+    "ETX_766_CONFIG",
+  ]);
+  const auth = store[STORAGE_DEVICE_AUTH];
+  if (!auth || !auth.deviceKey || auth.revoked) {
+    return { success: false, error: "Chưa kết nối key cán bộ trên Extension" };
+  }
+  const rawUrl =
+    (store.ETX_766_CONFIG && store.ETX_766_CONFIG.backendSyncUrl) ||
+    `${DEFAULT_HCCCD_BASE_URL}/events`;
+  const base = rawUrl.replace(/\/(ext\/)?events\/?$/i, "").replace(/\/+$/, "");
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
+  try {
+    const resp = await fetch(`${base}/me/tthc-snapshot`, {
+      method: "POST",
+      headers: {
+        Authorization: `Device ${auth.deviceKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload || {}),
+      signal: controller ? controller.signal : undefined,
+    });
+    if (timer) clearTimeout(timer);
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      return { success: false, error: body.error || `HTTP ${resp.status} (${base})` };
+    }
+    return { success: true, ...body };
+  } catch (err) {
+    if (timer) clearTimeout(timer);
+    const msg =
+      err && err.name === "AbortError"
+        ? `Quá thời gian chờ 10s (${base})`
+        : `${err.message} (${base})`;
+    return { success: false, error: msg };
+  }
+}

@@ -59,6 +59,17 @@
       ],
       "all_frames": true,
       "run_at": "document_end"
+    },
+    {
+      "matches": [
+        "*://bochiso766.com/*",
+        "*://*.bochiso766.com/*"
+      ],
+      "js": [
+        "src/content/bochisoSync.js"
+      ],
+      "all_frames": false,
+      "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
