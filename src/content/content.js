@@ -231,6 +231,10 @@ function deactivateServiceMonitoring() {
     tableObserver.disconnect();
     tableObserver = null;
   }
+  if (tableScanTimer) {
+    clearTimeout(tableScanTimer);
+    tableScanTimer = null;
+  }
 }
 
 function isDossierDataRow(row) {
@@ -686,14 +690,22 @@ function handleInterceptedAction(event, target, text, code) {
     event, text, code, target
   );
   if (allowed) {
+    // Mã HS lấy ngay lúc click (dòng bảng có thể bị trang xóa sau đó),
+    // phần đọc trang + ghi nhận chạy SAU để cú click của cán bộ không bị trễ.
     const dossierId = window.DossierExtractor
       ? window.DossierExtractor.extractDossierCode(target, currentWorkflows)
       : "";
-    handleActionSuccess(text, dossierId, code);
-    const hsLabel = dossierId ? ` [Mã HS: ${dossierId}]` : "";
-    window.UIOverlay.showNotificationToast(
-      `🛡️ Trợ lý 766: Nhận diện "${text.slice(0, 18)}"${hsLabel} ➔ Mã ${code}`
-    );
+    setTimeout(() => {
+      try {
+        handleActionSuccess(text, dossierId, code);
+        const hsLabel = dossierId ? ` [Mã HS: ${dossierId}]` : "";
+        window.UIOverlay.showNotificationToast(
+          `🛡️ Trợ lý 766: Nhận diện "${text.slice(0, 18)}"${hsLabel} ➔ Mã ${code}`
+        );
+      } catch (e) {
+        // Không bao giờ để lỗi của extension ảnh hưởng trang
+      }
+    }, 0);
   }
 }
 
@@ -702,6 +714,12 @@ function setupGlobalActionInterception() {
   window.__ETX766_ACTION_INTERCEPT_BOUND__ = true;
   document.addEventListener("click", (event) => {
     if (!isServicePageActive) return;
+    // Chỉ xử lý click thật của người dùng; click do trang tự phát (script) bỏ qua.
+    // Ngoại lệ: click extension bấm hộ sau khi cán bộ chọn "Vẫn tiếp tục" (vẫn phải ghi nhận).
+    const isBypassReplay = window.PreflightValidator &&
+      typeof window.PreflightValidator.isBypassing === "function" &&
+      window.PreflightValidator.isBypassing();
+    if (!event.isTrusted && !isBypassReplay) return;
     if (window.WorkflowRecorder && window.WorkflowRecorder.isRecording()) {
       return;
     }
@@ -746,12 +764,37 @@ function rescanTableRows() {
   });
 }
 
+let tableScanTimer = null;
+
+/** Chỉ thay đổi do chính extension (nhãn etx766-*, khung Shadow DOM) -> bỏ qua, tránh vòng quét vô tận. */
+function isOwnMutation(m) {
+  const nodes = [...m.addedNodes, ...m.removedNodes];
+  if (nodes.length === 0) return true;
+  return nodes.every((n) => n.nodeType === 1 && (
+    n.id === "etx766-shadow-host" ||
+    (typeof n.className === "string" && n.className.indexOf("etx766-") === 0)
+  ));
+}
+
 function observePageTables() {
   if (tableObserver) return;
-  tableObserver = new MutationObserver(() => {
+  tableObserver = new MutationObserver((mutations) => {
     if (!isServicePageActive) return;
-    scanAllTableRows();
-    scheduleKpiRefresh();
+    if (mutations.every(isOwnMutation)) return;
+    // Gom các thay đổi liên tiếp, quét 1 lần lúc trang rảnh (không chặn thao tác/gõ phím)
+    if (tableScanTimer) clearTimeout(tableScanTimer);
+    tableScanTimer = setTimeout(() => {
+      tableScanTimer = null;
+      const run = () => {
+        scanAllTableRows();
+        scheduleKpiRefresh();
+      };
+      if (typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(run, { timeout: 1500 });
+      } else {
+        run();
+      }
+    }, 300);
   });
   tableObserver.observe(document.body, { childList: true, subtree: true });
 }
@@ -759,6 +802,8 @@ function observePageTables() {
 function setupSelectionLearningListener() {
   if (!window.DossierExtractor) return;
   window.DossierExtractor.setupGlobalSelectionLearning((detected) => {
+    // Chỉ trên trang Một cửa đang giám sát: không hiện thông báo khi bôi đen chữ ở web khác
+    if (!isServicePageActive) return;
     if (!detected || !detected.code) return;
     const rec = trackedDossierMap[detected.code];
     if (rec) {

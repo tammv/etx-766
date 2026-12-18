@@ -80,7 +80,7 @@ function getPreflightCheckList(statusCode) {
     },
     {
       id: "chk-req-signed",
-      label: "Bắt buộc có file PDF kết quả ký số Lãnh đạo (Mã 9, 10)",
+      label: "Nhắc kiểm tra kết quả ký số Lãnh đạo (Mã 9, 10) — chỉ nhắc, không chặn",
       relevantStatus: [9, 10],
       defaultChecked: statusCode === 9 || statusCode === 10,
     },

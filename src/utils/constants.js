@@ -138,7 +138,7 @@ const STATUS_GUIDE_DATA = [
   { code: 7, name: "Yêu cầu rút", rule: "Cần đơn xin rút chính thức." },
   { code: 8, name: "Từ chối xử lý", rule: "Cần văn bản ký số Lãnh đạo." },
   { code: 9, name: "Đã xử lý xong", rule: "Chuyển Mã 9 ngay khi duyệt xong." },
-  { code: 10, name: "Đã trả kết quả", rule: "Bắt buộc có file PDF ký số." },
+  { code: 10, name: "Đã trả kết quả", rule: "Nhắc kiểm tra kết quả đã ký số (thường đã ký từ bước trước)." },
 ];
 
 /**

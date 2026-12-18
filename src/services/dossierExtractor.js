@@ -205,11 +205,18 @@ function detectDossierFromSelection() {
 
 function setupGlobalSelectionLearning(onLearned) {
   document.addEventListener("mouseup", () => {
-    const detected = detectDossierFromSelection();
-    if (detected && detected.code && typeof onLearned === "function") {
-      onLearned(detected);
-    }
-  }, true);
+    // Đọc vùng bôi đen sau khi trình duyệt cập nhật lựa chọn; không chạy trong lúc nhả chuột
+    setTimeout(() => {
+      try {
+        const detected = detectDossierFromSelection();
+        if (detected && detected.code && typeof onLearned === "function") {
+          onLearned(detected);
+        }
+      } catch (e) {
+        // Ignored
+      }
+    }, 0);
+  }, { capture: true, passive: true });
 }
 
 initLearnedIndex();

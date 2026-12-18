@@ -118,10 +118,15 @@ function executeBypassedClick(el) {
   }
 }
 
-function pulseHighlight(el) {
+/**
+ * Viền vàng 4 giây để nhắc. opts.scroll=false: KHÔNG cuộn trang
+ * (dùng cho lời nhắc khi cán bộ vẫn đang bấm tiếp, tránh trang tự nhảy).
+ */
+function pulseHighlight(el, opts) {
   if (!el) return;
+  const shouldScroll = !opts || opts.scroll !== false;
   try {
-    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (shouldScroll) el.scrollIntoView({ behavior: "smooth", block: "center" });
     const oldOutline = el.style.outline;
     const oldBoxShadow = el.style.boxShadow;
     el.style.outline = "3px solid #f59e0b";
@@ -140,9 +145,10 @@ function findButtonByKeywords(keywords) {
     document.querySelectorAll("button, a, [role='button'], [role='tab']")
   );
   return els.find((el) => {
-    if (el.offsetParent === null) return false;
-    const t = (el.innerText || el.textContent || "").toLowerCase().trim();
-    return keywords.some((k) => t.includes(k));
+    // textContent (không ép trình duyệt tính lại bố cục như innerText) để click không bị chậm
+    const t = (el.textContent || "").toLowerCase().replace(/\s+/g, " ").trim();
+    if (!t || t.length > 80 || !keywords.some((k) => t.includes(k))) return false;
+    return el.offsetParent !== null;
   }) || null;
 }
 
@@ -210,16 +216,31 @@ function detectPaymentStatusState() {
   return { done, isPaid, isUnpaid, hasFeeUi, ...method };
 }
 
+const RESULT_HEADING_TEXTS = ["kết quả xử lý", "kết quả giải quyết", "file kết quả"];
+
+/**
+ * Tìm tiêu đề ô kết quả bằng cách duyệt các nút chữ 1 lần.
+ * (Cách cũ đọc innerText của MỌI div/span trên trang -> rất chậm ở trang lớn, làm trễ cú click.)
+ */
+function findResultHeadingElement() {
+  if (!document.body || typeof document.createTreeWalker !== "function") return null;
+  const walker = document.createTreeWalker(document.body, 4 /* NodeFilter.SHOW_TEXT */);
+  let node = walker.nextNode();
+  while (node) {
+    const raw = node.nodeValue || "";
+    if (raw.length <= 40) {
+      const t = raw.trim().toLowerCase().replace(/\s*:$/, "");
+      if (RESULT_HEADING_TEXTS.includes(t) && node.parentElement) {
+        return node.parentElement;
+      }
+    }
+    node = walker.nextNode();
+  }
+  return null;
+}
+
 function findResultSectionContainer() {
-  const candidates = Array.from(
-    document.querySelectorAll("h1, h2, h3, h4, h5, div, span, strong, th")
-  );
-  const heading = candidates.find((el) => {
-    if (el.children.length > 2) return false;
-    const t = (el.innerText || "").trim().toLowerCase();
-    return t === "kết quả xử lý" || t === "kết quả giải quyết" ||
-      t === "file kết quả";
-  });
+  const heading = findResultHeadingElement();
   if (!heading) return null;
   return heading.closest(".card, .box, .panel, section, table, .ant-card") ||
     heading.parentElement?.parentElement || heading.parentElement;
@@ -271,12 +292,15 @@ function getThreeKpiChecklistStatus() {
   const payState = detectPaymentStatusState();
   const digState = detectDigitizationState();
 
-  const digDone = !digState.missingInput && digState.hasResultFile && digState.repoDone;
+  // Ký số kết quả chỉ là lời nhắc, không làm chỉ số "Số hóa" thành chưa đạt
+  const digDone = !digState.missingInput && digState.repoDone;
   const digNote = digState.missingInput
     ? "Thiếu scan đầu vào"
-    : (!digState.hasResultFile
-      ? "Chưa gắn PDF kết quả"
-      : (!digState.repoDone ? "Chưa bấm Lưu vào kho" : "Đủ file & Lưu kho"));
+    : (!digState.repoDone
+      ? "Chưa bấm Lưu vào kho"
+      : (!digState.hasResultFile
+        ? "Đủ scan & Lưu kho · nhắc kiểm tra ký số KQ"
+        : "Đủ file & Lưu kho"));
 
   const payDone = !payState.hasFeeUi || payState.done;
   const payNote = !payState.hasFeeUi
@@ -399,6 +423,20 @@ function validatePaymentStep(actionEl, proceedFn) {
   return true;
 }
 
+const SIGNED_REMINDER_TEXT =
+  "✍️ Nhắc 766: Kiểm tra kết quả đã ký số & có tệp PDF ở ô 'Kết quả xử lý' (nếu đã ký thì bỏ qua).";
+
+/** Nhắc ký số kết quả (toast + viền ô kết quả), không bao giờ chặn thao tác. */
+function remindSignedResult(digState) {
+  const st = digState || detectDigitizationState();
+  if (st.hasResultFile) return false;
+  if (st.resultBox) pulseHighlight(st.resultBox, { scroll: false });
+  if (window.UIOverlay && window.UIOverlay.showNotificationToast) {
+    window.UIOverlay.showNotificationToast(SIGNED_REMINDER_TEXT);
+  }
+  return true;
+}
+
 function validateCompletionStep(actionEl, proceedFn) {
   const payState = detectPaymentStatusState();
   if (payState.hasFeeUi && (payState.isUnpaid || payState.selectedCash) &&
@@ -418,31 +456,13 @@ function validateCompletionStep(actionEl, proceedFn) {
   }
 
   const digState = detectDigitizationState();
-  if (!digState.hasResultFile && !isRuleAcknowledged("R3_SIGNED", actionEl)) {
-    if (digState.resultBox) pulseHighlight(digState.resultBox);
-    window.UIOverlay.showPreflightRemindModal(
-      "📄 CHỈ SỐ 3: CHƯA GẮN FILE PDF KẾT QUẢ XỬ LÝ (MẤT 6–10 ĐIỂM)",
-      "Ô 'Kết quả xử lý' hiện chưa có tệp PDF kết quả ký số! Bạn sẽ mất điểm Cấp kết quả điện tử (6đ) và Số hóa hồ sơ (4đ).",
-      [
-        "Tải file PDF kết quả đã ký số Lãnh đạo vào đúng ô 'Kết quả xử lý' (đang viền vàng).",
-        "Lưu ý: File scan ở tab Thành phần hồ sơ KHÔNG được tính là file kết quả.",
-      ],
-      wrapProceedWithAck("R3_SIGNED", actionEl, proceedFn)
-    );
-    return false;
-  }
+  // Ký số: CHỈ NHẮC, không chặn. Qua bước tiếp nhận/duyệt thường đã có ký số,
+  // trang có thể không hiện tệp ở ô kết quả nên dễ báo nhầm.
+  remindSignedResult(digState);
 
-  if (!digState.repoDone && !isRuleAcknowledged("R1B_SAVE_REPO", actionEl)) {
-    pulseHighlight(digState.repoCheckbox || digState.repoBtn);
-    window.UIOverlay.showPreflightRemindModal(
-      "🏛️ CHỈ SỐ 3: CHƯA BẤM 'LƯU VÀO KHO' DỮ LIỆU CÔNG DÂN",
-      "Chưa thực hiện 'Lưu vào kho' để đồng bộ kết quả về Kho dữ liệu cá nhân trên Cổng DVCQG (4 điểm).",
-      [
-        "Hãy bấm nút / tích ô 'Lưu vào kho' (đang viền vàng) trước khi xác nhận hoàn thành.",
-      ],
-      wrapProceedWithAck("R1B_SAVE_REPO", actionEl, proceedFn)
-    );
-    return false;
+  // Lưu vào kho: đã qua tiếp nhận -> chỉ nhắc (viền nút), không chặn, không trừ điểm
+  if (!digState.repoDone) {
+    pulseHighlight(digState.repoCheckbox || digState.repoBtn, { scroll: false });
   }
   return true;
 }
@@ -501,7 +521,14 @@ function checkStepValidity(statusCode, norm, target, proceedFn) {
   return true;
 }
 
-function evaluateCurrentDossierScore(hasFeeFlag) {
+/**
+ * Điểm ước tính của hồ sơ đang mở.
+ * opts.pastReception = true khi cán bộ đang CHUYỂN TRẠNG THÁI sau bước tiếp nhận
+ * (chuyển xử lý / trình ký / xử lý xong / trả KQ): scan đầu vào đã làm ở Mã 2 và kết quả
+ * thường đã ký số -> cộng đủ 22đ Số hóa, các mục số hóa chỉ còn là lời nhắc, không trừ điểm.
+ */
+function evaluateCurrentDossierScore(hasFeeFlag, opts) {
+  const pastReception = Boolean(opts && opts.pastReception);
   const idState = detectIdentityLookupState();
   const payState = detectPaymentStatusState();
   const digState = detectDigitizationState();
@@ -512,18 +539,33 @@ function evaluateCurrentDossierScore(hasFeeFlag) {
       (bodyTxt.includes("không thu phí") || bodyTxt.includes("miễn phí")));
 
   const missingSteps = [];
+  const reminders = [];
+  // Mục số hóa: trước/tại tiếp nhận -> bước còn thiếu (trừ điểm);
+  // đã qua tiếp nhận -> chỉ nhắc, giữ đủ điểm.
+  const flagDig = (text, short) => {
+    if (pastReception) {
+      reminders.push(short);
+      return false;
+    }
+    missingSteps.push(text);
+    return true;
+  };
+
   let inputDigScore = 11;
-  if (digState.missingInput || !digState.hasInputFile) {
+  if ((digState.missingInput || !digState.hasInputFile) &&
+      flagDig("Đính kèm file scan thành phần hồ sơ đầu vào (+11đ)",
+        "Kiểm tra tệp scan đầu vào")) {
     inputDigScore = 0;
-    missingSteps.push("Đính kèm file scan thành phần hồ sơ đầu vào (+11đ)");
+  }
+  // Ký số kết quả: luôn chỉ nhắc, không trừ điểm
+  if (!digState.hasResultFile) {
+    reminders.push("Kiểm tra kết quả đã ký số / có tệp PDF kết quả");
   }
   let resultDigScore = 11;
-  if (!digState.hasResultFile) {
-    resultDigScore = 0;
-    missingSteps.push("Đính kèm file PDF kết quả có chữ ký số (+11đ)");
-  } else if (!digState.repoDone) {
+  if (!digState.repoDone &&
+      flagDig("Bấm 'Lưu vào kho' dữ liệu điện tử công dân (+5.5đ)",
+        "Kiểm tra đã 'Lưu vào kho'")) {
     resultDigScore = 5.5;
-    missingSteps.push("Bấm 'Lưu vào kho' dữ liệu điện tử công dân (+5.5đ)");
   }
   let paymentScore = 10;
   if (!isFeeFree && !payState.done) {
@@ -543,6 +585,7 @@ function evaluateCurrentDossierScore(hasFeeFlag) {
     hasSignedResult: digState.hasResultFile,
     savedToRepo: digState.repoDone,
     missingSteps,
+    reminders,
   };
 }
 
@@ -562,15 +605,18 @@ function isTransferOrCompleteAction(statusCode, norm) {
 
 function buildScoreToastMessage(actionName, evalRes) {
   const prefix = `📊 Hồ sơ đang đạt ${evalRes.total}/86 đ trước khi "${actionName.slice(0, 22)}"`;
+  const remind = (evalRes.reminders || []).length > 0
+    ? ` · ✍️ Nhắc: ${evalRes.reminders.slice(0, 2).join(" | ")}`
+    : "";
   if (evalRes.missingSteps.length === 0) {
-    return `✅ ${prefix} — Đạt chuẩn 100%, sẵn sàng chuyển/hoàn thành!`;
+    return `✅ ${prefix} — Đạt chuẩn, sẵn sàng chuyển/hoàn thành!${remind}`;
   }
-  return `⚠️ ${prefix} · Cần bổ sung: ${evalRes.missingSteps.slice(0, 2).join(" | ")}`;
+  return `⚠️ ${prefix} · Cần bổ sung: ${evalRes.missingSteps.slice(0, 2).join(" | ")}${remind}`;
 }
 
 function buildSoftWarnHint(statusCode, norm, actionName) {
   if (isTransferOrCompleteAction(statusCode, norm)) {
-    const evalRes = evaluateCurrentDossierScore();
+    const evalRes = evaluateCurrentDossierScore(undefined, { pastReception: true });
     return buildScoreToastMessage(actionName || norm, evalRes);
   }
   if (statusCode === 2 || norm.includes("tiếp nhận")) {
@@ -593,16 +639,24 @@ function interceptActionClick(event, actionName, statusCode, resolvedTarget) {
   if (isNavTabClick(target, norm)) return true;
 
   if (currentGuardMode === "soft") {
-    const hint = buildSoftWarnHint(statusCode, norm, actionName);
-    if (hint && window.UIOverlay && window.UIOverlay.showNotificationToast) {
-      window.UIOverlay.showNotificationToast(hint);
-    }
+    // Chế độ nhắc nhẹ: KHÔNG chặn, và tính lời nhắc SAU khi trang xử lý xong cú click
+    // (không làm trễ thao tác của cán bộ).
+    setTimeout(() => {
+      try {
+        const hint = buildSoftWarnHint(statusCode, norm, actionName);
+        if (hint && window.UIOverlay && window.UIOverlay.showNotificationToast) {
+          window.UIOverlay.showNotificationToast(hint);
+        }
+      } catch (e) {
+        // Ignored
+      }
+    }, 0);
     return true;
   }
 
   if (isTransferOrCompleteAction(statusCode, norm) &&
       !isRuleAcknowledged("SCORE_PRE_TRANSFER", target)) {
-    const evalRes = evaluateCurrentDossierScore();
+    const evalRes = evaluateCurrentDossierScore(undefined, { pastReception: true });
     if (evalRes.missingSteps.length > 0 && window.UIOverlay &&
         window.UIOverlay.showPreflightRemindModal) {
       window.UIOverlay.showPreflightRemindModal(
@@ -640,5 +694,6 @@ if (typeof window !== "undefined") {
     detectDigitizationState,
     evaluateCurrentDossierScore,
     resetSessionActionFlags,
+    isBypassing: () => isBypassingValidation,
   };
 }

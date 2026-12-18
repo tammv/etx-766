@@ -14,7 +14,7 @@ Tiện ích mở rộng (Browser Extension) chuẩn **Manifest V3** hoạt độ
 ### 2. Giám sát Tiền kiểm 10 Trạng thái (Pre-flight Interception)
 - **Chặn bẫy Bổ sung lần 2 (Mã 5):** Khóa nút bấm và rung chuông cảnh báo nếu phát hiện hồ sơ đã từng bổ sung 1 lần trước đó (tránh bị trừ 100% điểm tiến độ).
 - **Chặn bẫy Quên số hóa đầu vào (Mã 2):** Khi bấm "Tiếp nhận hồ sơ", nếu thiếu tệp scan đính kèm (`TepDinhKemId is NULL`), Extension chặn lệnh submit để bảo vệ điểm Chỉ số 13.
-- **Chặn bẫy Thiếu kết quả ký số (Mã 10):** Khi bấm "Trả kết quả/Kết thúc", bắt buộc phải có tệp PDF kết quả có chữ ký số Lãnh đạo.
+- **Nhắc ký số kết quả (Mã 9, 10):** Khi bấm "Trả kết quả/Kết thúc" mà chưa thấy tệp PDF kết quả, Extension chỉ hiện nhắc (toast + viền ô Kết quả xử lý), **không chặn** và không trừ điểm — vì qua bước tiếp nhận/duyệt thường đã có ký số.
 - **Cảnh báo Mốc 15h00:** Tự động nhận diện hồ sơ nộp sau 15h00 để tính hạn bắt đầu giải quyết (D0) từ ngày làm việc tiếp theo.
 
 ### 3. Dashboard Tiến độ dành cho Lãnh đạo
