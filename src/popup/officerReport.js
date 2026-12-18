@@ -66,7 +66,111 @@ function handleOfficerReportSubmit(nameInput, wardInput, previewBox) {
   });
 }
 
+function todayVnDateKey() {
+  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function slugifyFilePart(text) {
+  return String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .replace(/[^A-Za-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase()
+    .slice(0, 40);
+}
+
+function downloadDailyJson(payload) {
+  const officerPart = slugifyFilePart(payload.officer && payload.officer.name) ||
+    "can-bo";
+  const filename = `du-lieu-ngay-766-${officerPart}-${payload.date}.json`;
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  return filename;
+}
+
+function setExportDailyMsg(msgEl, color, text) {
+  if (!msgEl) return;
+  msgEl.innerHTML = "";
+  const span = document.createElement("span");
+  span.style.color = color;
+  span.style.fontWeight = "600";
+  span.textContent = text;
+  msgEl.appendChild(span);
+}
+
+function handleExportDailyData(dateInput, msgEl) {
+  const dateKey = (dateInput && dateInput.value) || todayVnDateKey();
+  chrome.runtime.sendMessage(
+    { action: "EXPORT_DAILY_OFFICER_DATA", date: dateKey },
+    (res) => {
+      if (chrome.runtime.lastError || !res || !res.success || !res.payload) {
+        const err = (res && res.error) ||
+          (chrome.runtime.lastError && chrome.runtime.lastError.message) ||
+          "Không đọc được dữ liệu";
+        setExportDailyMsg(msgEl, "#b91c1c", `⚠️ Lỗi xuất dữ liệu: ${err}`);
+        return;
+      }
+      const p = res.payload;
+      if (p.summary.totalEvents === 0) {
+        setExportDailyMsg(
+          msgEl,
+          "#b45309",
+          `ℹ️ Ngày ${p.date} chưa có thao tác hồ sơ nào để xuất.`
+        );
+        return;
+      }
+      const filename = downloadDailyJson(p);
+      if (p.officer && p.officer.deviceLinked === false) {
+        setExportDailyMsg(
+          msgEl,
+          "#b45309",
+          `⚠️ Đã xuất ${p.summary.totalEvents} sự kiện / ` +
+            `${p.summary.dossierCount} hồ sơ ➔ ${filename}. ` +
+            "Máy CHƯA nhập mã kết nối nên file chưa gắn mã cán bộ/đơn vị: " +
+            "khi nạp lên hệ thống cần chỉ định cán bộ, hoặc nhập mã kết nối rồi bấm Đồng bộ."
+        );
+        return;
+      }
+      const legacy = p.summary.flagsFromCurrentState > 0
+        ? ` · ${p.summary.flagsFromCurrentState} mốc cũ lấy cờ theo hồ sơ hiện tại`
+        : "";
+      const pending = (p.summary.pendingNotSynced > 0
+        ? ` (${p.summary.pendingNotSynced} chưa đồng bộ)`
+        : "") + legacy;
+      setExportDailyMsg(
+        msgEl,
+        "#166534",
+        `✅ Đã xuất ${p.summary.totalEvents} sự kiện / ` +
+          `${p.summary.dossierCount} hồ sơ${pending} ➔ ${filename}`
+      );
+    }
+  );
+}
+
+function setupDailyExport() {
+  const dateInput = document.getElementById("export-daily-date");
+  const btn = document.getElementById("btn-export-daily-data");
+  const msgEl = document.getElementById("export-daily-msg");
+  if (!btn) return;
+  if (dateInput) {
+    dateInput.value = todayVnDateKey();
+    dateInput.max = todayVnDateKey();
+  }
+  btn.onclick = () => handleExportDailyData(dateInput, msgEl);
+}
+
 function setupOfficerReport() {
+  setupDailyExport();
   const nameInput = document.getElementById("report-officer-name");
   const wardInput = document.getElementById("report-officer-ward");
   const btnSubmit = document.getElementById("btn-submit-report");
@@ -89,5 +193,6 @@ if (typeof window !== "undefined") {
   window.OfficerReport = {
     setupOfficerReport,
     handleOfficerReportSubmit,
+    handleExportDailyData,
   };
 }

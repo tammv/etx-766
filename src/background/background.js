@@ -849,6 +849,47 @@ async function handleGetDossierStates(sendResponse) {
   });
 }
 
+async function handleExportDailyOfficerData(dateKey, sendResponse) {
+  try {
+    const data = await chrome.storage.local.get([
+      STORAGE_DOSSIER_STATES,
+      STORAGE_EVENT_QUEUE,
+      STORAGE_OFFICER_INFO,
+      STORAGE_DEVICE_AUTH,
+      STORAGE_STATS,
+    ]);
+    const officerInfo = data[STORAGE_OFFICER_INFO] || {};
+    const auth = data[STORAGE_DEVICE_AUTH] || {};
+    const authOfficer = auth.officer || {};
+    const stats = data[STORAGE_STATS] || getInitialStats();
+    // Điểm trên máy là điểm "hôm nay": chỉ ghi kèm khi xuất đúng ngày hôm nay,
+    // xuất ngày cũ thì để trống (máy chủ tự tính lại từ events).
+    const todayVn = toVnDateKey(Date.now());
+    const isToday = !dateKey || dateKey === todayVn;
+    const score = isToday
+      ? computeScoreBreakdown(stats)
+      : { total: null, tier: "", breakdown: null };
+    // Không đưa deviceKey vào file xuất (khóa bí mật của thiết bị)
+    const payload = buildDailyOfficerExport(
+      data[STORAGE_DOSSIER_STATES] || {},
+      data[STORAGE_EVENT_QUEUE] || [],
+      dateKey,
+      {
+        officerName: authOfficer.name || officerInfo.name || "",
+        officerId: authOfficer.id || "",
+        unitId: auth.unitId || "",
+        unitName: auth.unitName || officerInfo.ward || "",
+        score766: score.total,
+        scoreTier: score.tier,
+        scoreBreakdown: score.breakdown,
+      }
+    );
+    sendResponse({ success: true, payload });
+  } catch (err) {
+    sendResponse({ success: false, error: err.message });
+  }
+}
+
 async function handleActivateDevice(payload, sendResponse) {
   try {
     const res = await activateDeviceOnBackend(
@@ -1097,6 +1138,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "GET_DOSSIER_STATES") {
     handleGetDossierStates(sendResponse);
+    return true;
+  }
+  if (message.action === "EXPORT_DAILY_OFFICER_DATA") {
+    handleExportDailyOfficerData(message.date, sendResponse);
     return true;
   }
   if (message.action === "FLUSH_EVENT_QUEUE") {

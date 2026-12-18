@@ -1,10 +1,12 @@
 <!DOCTYPE html>
 <html lang="vi">
+
 <head>
   <meta charset="UTF-8">
   <title>Trợ lý 766 - Giám sát, Chấm điểm & Đào tạo</title>
   <link rel="stylesheet" href="popup.css">
 </head>
+
 <body>
   <div class="popup-container">
     <!-- Header -->
@@ -17,7 +19,9 @@
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:6px;">
-        <button id="btn-toggle-tech-mode" type="button" title="Bật/tắt chế độ Kỹ thuật (ghi kịch bản)" style="background:rgba(255,255,255,0.16);color:#fff;border:1px solid rgba(255,255,255,0.35);border-radius:10px;padding:2px 7px;font-size:10px;cursor:pointer;">🔧 Kỹ thuật</button>
+        <button id="btn-toggle-tech-mode" type="button" title="Bật/tắt chế độ Kỹ thuật (ghi kịch bản)"
+          style="background:rgba(255,255,255,0.16);color:#fff;border:1px solid rgba(255,255,255,0.35);border-radius:10px;padding:2px 7px;font-size:10px;cursor:pointer;">🔧
+          Kỹ thuật</button>
         <span class="badge-status">● Giám sát ON</span>
       </div>
     </header>
@@ -59,7 +63,8 @@
           </div>
           <div class="form-group" style="width:88px;">
             <label>Thời hạn (ngày):</label>
-            <input type="number" id="rec-working-days" value="5" min="1" max="60" style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #cbd5e1;border-radius:6px;" />
+            <input type="number" id="rec-working-days" value="5" min="1" max="60"
+              style="width:100%;padding:6px 8px;font-size:12px;border:1px solid #cbd5e1;border-radius:6px;" />
           </div>
         </div>
         <div class="form-group">
@@ -68,7 +73,8 @@
         </div>
         <div class="form-group">
           <label>Phần mềm / Web DVC (chọn hoặc nhập mới):</label>
-          <input type="text" id="rec-software-id" list="software-id-list" placeholder="Chọn hoặc nhập tên phần mềm..." value="danang-motcua" />
+          <input type="text" id="rec-software-id" list="software-id-list" placeholder="Chọn hoặc nhập tên phần mềm..."
+            value="danang-motcua" />
           <datalist id="software-id-list">
             <option value="danang-motcua">Một cửa điện tử TP. Đà Nẵng (VNPT iGate)</option>
             <option value="btp-hotich">Hộ tịch & Một cửa Bộ Tư pháp (AppBTP)</option>
@@ -122,7 +128,8 @@
         <div id="rec-status-msg" class="status-msg"></div>
 
         <!-- Live Step List during recording -->
-        <div id="rec-live-steps-container" style="display:none;margin-top:10px;padding:8px;background:#f8fafc;border-radius:6px;border:1px dashed #cbd5e1;">
+        <div id="rec-live-steps-container"
+          style="display:none;margin-top:10px;padding:8px;background:#f8fafc;border-radius:6px;border:1px dashed #cbd5e1;">
           <div style="font-size:11.5px;font-weight:700;color:#003366;margin-bottom:4px;">
             Các bước vừa gán mã: (<span id="lbl-live-step-count">0</span> bước)
           </div>
@@ -135,8 +142,10 @@
         <div id="rec-manual-step-box" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0;">
           <label style="font-size:11px;font-weight:600;color:#475569;">Hoặc thêm bước nhanh tại đây:</label>
           <div style="display:flex;gap:4px;margin-top:4px;">
-            <input type="text" id="manual-step-name" placeholder="Tên thao tác (VD: Tiếp nhận)" style="flex:1;padding:5px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;" />
-            <select id="manual-step-status" style="padding:5px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;">
+            <input type="text" id="manual-step-name" placeholder="Tên thao tác (VD: Tiếp nhận)"
+              style="flex:1;padding:5px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;" />
+            <select id="manual-step-status"
+              style="padding:5px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;">
               <option value="2">Mã 2 - Tiếp nhận</option>
               <option value="3">Mã 3 - Không tiếp nhận</option>
               <option value="4">Mã 4 - Đang xử lý</option>
@@ -147,7 +156,8 @@
               <option value="9">Mã 9 - Đã xử lý xong</option>
               <option value="10">Mã 10 - Trả kết quả</option>
             </select>
-            <button id="btn-manual-add-step" class="btn btn-primary" style="padding:4px 8px;font-size:11px;">+ Thêm</button>
+            <button id="btn-manual-add-step" class="btn btn-primary" style="padding:4px 8px;font-size:11px;">+
+              Thêm</button>
           </div>
         </div>
       </div>
@@ -170,7 +180,8 @@
       <div class="config-card" style="margin-top:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <h4 style="margin:0;color:#003366;font-size:12.5px;">3. Danh sách Thủ tục đã nạp</h4>
-          <button id="btn-reset-data" class="btn btn-danger-sm" title="Xóa toàn bộ kịch bản và số liệu">Đặt lại tất cả</button>
+          <button id="btn-reset-data" class="btn btn-danger-sm" title="Xóa toàn bộ kịch bản và số liệu">Đặt lại tất
+            cả</button>
         </div>
         <div id="workflow-list" class="workflow-summary-list">
           <!-- Rendered dynamically -->
@@ -180,12 +191,14 @@
 
     <!-- TAB 2: THEO DÕI CHẤM ĐIỂM & HƯỚNG DẪN NGHIỆP VỤ -->
     <section id="tab-scoring" class="tab-content">
-      <div style="background:#f0fdf4;border:1px solid #bbf7d0;padding:8px 10px;border-radius:6px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">
+      <div
+        style="background:#f0fdf4;border:1px solid #bbf7d0;padding:8px 10px;border-radius:6px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">
         <div>
           <div style="font-size:11.5px;font-weight:700;color:#166534;">🟢 Chế độ Tiền kiểm & Chấm điểm: ĐANG BẬT</div>
           <div style="font-size:11px;color:#15803d;">Tự động giám sát khi mở bất kỳ trang web Một cửa.</div>
         </div>
-        <button id="btn-refresh-score" class="btn btn-primary" style="padding:4px 8px;font-size:10.5px;">🔄 Quét trang</button>
+        <button id="btn-refresh-score" class="btn btn-primary" style="padding:4px 8px;font-size:10.5px;">🔄 Quét
+          trang</button>
       </div>
 
       <div class="section-title">PHÂN BỔ ĐIỂM THEO 5 NHÓM CHỈ SỐ 766</div>
@@ -195,7 +208,9 @@
             <span>1. Số hóa hồ sơ (Tối đa 22đ)</span>
             <strong id="bar-dig-val">0/22 đ (0%)</strong>
           </div>
-          <div class="score-track"><div id="bar-dig" class="score-fill" style="width:0%;"></div></div>
+          <div class="score-track">
+            <div id="bar-dig" class="score-fill" style="width:0%;"></div>
+          </div>
         </div>
 
         <div class="score-bar-group">
@@ -203,7 +218,9 @@
             <span>2. Tiến độ giải quyết (Tối đa 20đ)</span>
             <strong id="bar-prog-val">0/20 đ (0%)</strong>
           </div>
-          <div class="score-track"><div id="bar-prog" class="score-fill" style="width:0%;"></div></div>
+          <div class="score-track">
+            <div id="bar-prog" class="score-fill" style="width:0%;"></div>
+          </div>
         </div>
 
         <div class="score-bar-group">
@@ -211,7 +228,9 @@
             <span>3. Dịch vụ công trực tuyến (Tối đa 10đ)</span>
             <strong id="bar-online-val">0/10 đ (0%)</strong>
           </div>
-          <div class="score-track"><div id="bar-online" class="score-fill" style="width:0%;"></div></div>
+          <div class="score-track">
+            <div id="bar-online" class="score-fill" style="width:0%;"></div>
+          </div>
         </div>
 
         <div class="score-bar-group">
@@ -219,7 +238,9 @@
             <span>4. Thanh toán trực tuyến (Tối đa 10đ)</span>
             <strong id="bar-pay-val">0/10 đ (0%)</strong>
           </div>
-          <div class="score-track"><div id="bar-pay" class="score-fill" style="width:0%;"></div></div>
+          <div class="score-track">
+            <div id="bar-pay" class="score-fill" style="width:0%;"></div>
+          </div>
         </div>
 
         <div class="score-bar-group">
@@ -227,7 +248,9 @@
             <span>5. Mức độ hài lòng (Tối đa 18đ)</span>
             <strong id="bar-sat-val">0/18 đ (0%)</strong>
           </div>
-          <div class="score-track"><div id="bar-sat" class="score-fill" style="width:0%;"></div></div>
+          <div class="score-track">
+            <div id="bar-sat" class="score-fill" style="width:0%;"></div>
+          </div>
         </div>
       </div>
 
@@ -237,7 +260,8 @@
       <div class="config-card" style="background:#fff8ed;border:1px solid #fed7aa;margin-top:6px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
           <h4 style="margin:0;color:#9a3412;font-size:12px;">Chẩn đoán Thất thoát Điểm:</h4>
-          <span id="lbl-points-lost-badge" style="font-size:11px;background:#ffedd5;color:#c2410c;padding:2px 8px;border-radius:10px;font-weight:700;">
+          <span id="lbl-points-lost-badge"
+            style="font-size:11px;background:#ffedd5;color:#c2410c;padding:2px 8px;border-radius:10px;font-weight:700;">
             Mất -- đ
           </span>
         </div>
@@ -255,19 +279,26 @@
     <!-- TAB 3: THEO DÕI KẾT QUẢ & TIẾN ĐỘ (MẶC ĐỊNH CHO CÁN BỘ) -->
     <section id="tab-dashboard" class="tab-content active">
       <!-- 1. CỤM KẾT NỐI / NHẬP MÃ NGAY TRÊN CÙNG -->
-      <div id="device-auth-box" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:11px;">
+      <div id="device-auth-box"
+        style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:11px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <div id="device-auth-status" style="color:#1e40af;font-weight:700;line-height:1.35;">🔗 Chưa kết nối máy với hệ thống phường</div>
-          <button id="btn-toggle-rebind" type="button" style="display:none;background:#fff;color:#0369a1;border:1px solid #93c5fd;border-radius:5px;padding:2px 7px;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;">Đổi mã</button>
+          <div id="device-auth-status" style="color:#1e40af;font-weight:700;line-height:1.35;">🔗 Chưa kết nối máy với
+            hệ thống phường</div>
+          <button id="btn-toggle-rebind" type="button"
+            style="display:none;background:#fff;color:#0369a1;border:1px solid #93c5fd;border-radius:5px;padding:2px 7px;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;">Đổi
+            mã</button>
         </div>
         <div id="device-auth-input-row" style="margin-top:6px;">
           <div style="display:flex;gap:5px;margin-bottom:5px;">
-            <input type="text" id="activation-code-input" placeholder="Nhập mã kết nối do Lãnh đạo cấp..." style="flex:1;padding:5px 8px;font-size:11px;border:1px solid #93c5fd;border-radius:5px;background:#fff;" />
-            <button id="btn-activate-device" class="btn btn-primary" style="padding:5px 10px;font-size:11px;white-space:nowrap;">Kết nối</button>
+            <input type="text" id="activation-code-input" placeholder="Nhập mã kết nối do Lãnh đạo cấp..."
+              style="flex:1;padding:5px 8px;font-size:11px;border:1px solid #93c5fd;border-radius:5px;background:#fff;" />
+            <button id="btn-activate-device" class="btn btn-primary"
+              style="padding:5px 10px;font-size:11px;white-space:nowrap;">Kết nối</button>
           </div>
           <div style="display:flex;align-items:center;gap:6px;font-size:10px;color:#334155;">
             <span>Môi trường:</span>
-            <select id="activation-env-select" style="flex:1;padding:3px 6px;font-size:10.5px;border:1px solid #bfdbfe;border-radius:4px;background:#fff;">
+            <select id="activation-env-select"
+              style="flex:1;padding:3px 6px;font-size:10.5px;border:1px solid #bfdbfe;border-radius:4px;background:#fff;">
               <option value="prod">Production</option>
               <option value="dev">Dev</option>
             </select>
@@ -325,31 +356,45 @@
         </div>
       </div>
 
-      <div style="margin-top:8px;padding:7px 9px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:7px;font-size:10.5px;color:#475569;line-height:1.4;">
-        💡 Bấm vào thanh <strong>🛡️ Trợ lý 766</strong> ở góc dưới màn hình Một cửa để xem danh sách chi tiết &amp; lọc từng hồ sơ.
+      <div
+        style="margin-top:8px;padding:7px 9px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:7px;font-size:10.5px;color:#475569;line-height:1.4;">
+        💡 Bấm vào thanh <strong>🛡️ Trợ lý 766</strong> ở góc dưới màn hình Một cửa để xem danh sách chi tiết &amp; lọc
+        từng hồ sơ.
       </div>
 
       <!-- 4. ĐỒNG BỘ CUỐI NGÀY & LIÊN KẾT PHƯỜNG -->
       <div style="margin-top:8px;padding:8px 9px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:7px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <button id="btn-sync-event-queue" class="btn btn-primary" style="padding:5px 10px;font-size:11px;font-weight:700;" title="Gửi toàn bộ hồ sơ mới về Dashboard Lãnh đạo cuối ngày hoặc bất cứ lúc nào">🔄 Đồng bộ về Lãnh đạo</button>
-          <span id="lbl-event-queue-count" style="font-size:10px;background:#dcfce7;color:#166534;padding:2px 6px;border-radius:8px;font-weight:600;">Đã gửi đủ ✓</span>
+          <button id="btn-sync-event-queue" class="btn btn-primary"
+            style="padding:5px 10px;font-size:11px;font-weight:700;"
+            title="Gửi toàn bộ hồ sơ mới về Dashboard Lãnh đạo cuối ngày hoặc bất cứ lúc nào">🔄 Đồng bộ về Lãnh
+            đạo</button>
+          <span id="lbl-event-queue-count"
+            style="font-size:10px;background:#dcfce7;color:#166534;padding:2px 6px;border-radius:8px;font-weight:600;">Đã
+            gửi đủ ✓</span>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:6px;">
-          <span id="lbl-sync-schedule-info" style="font-size:9.5px;color:#64748b;">⏰ Tự động 07h–18h (3h/lần + 16h30)</span>
-          <a id="link-leader-dashboard" href="http://localhost:3001/theo-doi-766" target="_blank" style="font-size:10.5px;color:#0369a1;font-weight:700;text-decoration:none;white-space:nowrap;">📊 Tổng hợp Phường ↗</a>
+          <span id="lbl-sync-schedule-info" style="font-size:9.5px;color:#64748b;">⏰ Tự động 07h–18h (3h/lần +
+            16h30)</span>
+          <a id="link-leader-dashboard" href="http://localhost:3001/theo-doi-766" target="_blank"
+            style="font-size:10.5px;color:#0369a1;font-weight:700;text-decoration:none;white-space:nowrap;">📊 Tổng hợp
+            Phường ↗</a>
         </div>
       </div>
       <div id="sync-queue-msg" style="margin-top:3px;"></div>
 
       <!-- 5. CÀI ĐẶT MÔI TRƯỜNG (ẨN MẶC ĐỊNH — CHỈ HIỆN KHI BẬT CHẾ ĐỘ KỸ THUẬT) -->
-      <div id="server-settings-box" style="display:none;margin-top:8px;padding:7px 9px;background:#f8fafc;border:1px dashed #94a3b8;border-radius:7px;">
-        <div style="font-size:10.5px;font-weight:700;color:#334155;margin-bottom:4px;">⚙️ Môi trường máy chủ (Kỹ thuật)</div>
-        <select id="backend-env-select" style="width:100%;box-sizing:border-box;padding:5px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;">
+      <div id="server-settings-box"
+        style="display:none;margin-top:8px;padding:7px 9px;background:#f8fafc;border:1px dashed #94a3b8;border-radius:7px;">
+        <div style="font-size:10.5px;font-weight:700;color:#334155;margin-bottom:4px;">⚙️ Môi trường máy chủ (Kỹ thuật)
+        </div>
+        <select id="backend-env-select"
+          style="width:100%;box-sizing:border-box;padding:5px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;">
           <option value="prod">Production</option>
           <option value="dev">Dev</option>
         </select>
-        <select id="guard-mode-select" style="width:100%;box-sizing:border-box;margin-top:5px;padding:5px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;">
+        <select id="guard-mode-select"
+          style="width:100%;box-sizing:border-box;margin-top:5px;padding:5px 6px;font-size:11px;border:1px solid #cbd5e1;border-radius:5px;background:#fff;">
           <option value="soft">🟢 Nhắc nhẹ không chặn (Khuyên dùng khi quầy đông)</option>
           <option value="strict">🛡️ Tiền kiểm chặn chặt (Yêu cầu xác nhận)</option>
         </select>
@@ -359,18 +404,24 @@
       <!-- 6. CHỌN DỊCH VỤ PHỤ TRÁCH ĐỂ TẢI KỊCH BẢN -->
       <div class="config-card" style="margin-top:8px;background:#f0fdf4;border:1px solid #bbf7d0;">
         <details id="my-services-details">
-          <summary style="font-size:11.5px;font-weight:700;color:#166534;cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
+          <summary
+            style="font-size:11.5px;font-weight:700;color:#166534;cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
             <span>📥 Chọn dịch vụ phụ trách</span>
-            <span id="lbl-selected-svc-count" style="font-size:10px;background:#dcfce7;color:#166534;padding:1px 6px;border-radius:8px;">0 đã tải</span>
+            <span id="lbl-selected-svc-count"
+              style="font-size:10px;background:#dcfce7;color:#166534;padding:1px 6px;border-radius:8px;">0 đã tải</span>
           </summary>
           <div style="margin-top:8px;">
-            <input type="text" id="svc-download-search" placeholder="Tìm mã hoặc tên dịch vụ phụ trách..." style="width:100%;box-sizing:border-box;padding:5px 7px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;margin-bottom:6px;" />
-            <div id="svc-download-list" style="max-height:140px;overflow-y:auto;background:#fff;border:1px solid #e2e8f0;border-radius:4px;padding:4px 6px;font-size:11px;">
+            <input type="text" id="svc-download-search" placeholder="Tìm mã hoặc tên dịch vụ phụ trách..."
+              style="width:100%;box-sizing:border-box;padding:5px 7px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;margin-bottom:6px;" />
+            <div id="svc-download-list"
+              style="max-height:140px;overflow-y:auto;background:#fff;border:1px solid #e2e8f0;border-radius:4px;padding:4px 6px;font-size:11px;">
               <div style="color:#64748b;padding:4px;">Bấm mở để tải danh sách dịch vụ...</div>
             </div>
             <div style="display:flex;gap:6px;margin-top:6px;">
-              <button id="btn-download-selected-svcs" type="button" class="btn btn-primary" style="flex:1;padding:5px 8px;font-size:11px;">📥 Tải dịch vụ đã chọn</button>
-              <button id="btn-refresh-svc-catalog" type="button" class="btn btn-secondary" style="padding:5px 8px;font-size:11px;">🔄</button>
+              <button id="btn-download-selected-svcs" type="button" class="btn btn-primary"
+                style="flex:1;padding:5px 8px;font-size:11px;">📥 Tải dịch vụ đã chọn</button>
+              <button id="btn-refresh-svc-catalog" type="button" class="btn btn-secondary"
+                style="padding:5px 8px;font-size:11px;">🔄</button>
             </div>
             <div id="svc-download-msg" style="font-size:10.5px;margin-top:4px;"></div>
           </div>
@@ -380,22 +431,29 @@
       <!-- 7. CẬP NHẬT HỒ SƠ ĐÃ DUYỆT / ĐÃ TRẢ (THU GỌN) -->
       <div class="config-card" style="margin-top:8px;background:#fefce8;border:1px solid #fde047;">
         <details>
-          <summary style="font-size:11.5px;font-weight:700;color:#854d0e;cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
+          <summary
+            style="font-size:11.5px;font-weight:700;color:#854d0e;cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
             <span>✏️ Cập nhật hồ sơ đã duyệt / đã trả</span>
-            <span style="font-size:10px;background:#fef08a;color:#854d0e;padding:1px 6px;border-radius:8px;">Khi cần</span>
+            <span style="font-size:10px;background:#fef08a;color:#854d0e;padding:1px 6px;border-radius:8px;">Khi
+              cần</span>
           </summary>
           <div style="margin-top:8px;">
             <div style="display:flex;gap:6px;margin-bottom:6px;">
-              <input type="text" id="manual-dossier-id" list="tracked-dossier-list" placeholder="Chọn hoặc nhập Mã hồ sơ..." style="flex:1;padding:5px 7px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;" />
+              <input type="text" id="manual-dossier-id" list="tracked-dossier-list"
+                placeholder="Chọn hoặc nhập Mã hồ sơ..."
+                style="flex:1;padding:5px 7px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;" />
               <datalist id="tracked-dossier-list"></datalist>
-              <select id="manual-dossier-status" style="width:142px;padding:5px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;">
+              <select id="manual-dossier-status"
+                style="width:142px;padding:5px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;">
                 <option value="9">Đã duyệt xong (Mã 9)</option>
                 <option value="10">Đã trả công dân (Mã 10)</option>
               </select>
             </div>
             <div style="display:flex;gap:6px;">
-              <input type="text" id="manual-dossier-note" placeholder="Ghi chú ngắn (VD: Đã giao công dân)" style="flex:1;padding:5px 7px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;" />
-              <button id="btn-manual-update-status" class="btn btn-primary" style="padding:5px 10px;font-size:11px;white-space:nowrap;">Lưu lại</button>
+              <input type="text" id="manual-dossier-note" placeholder="Ghi chú ngắn (VD: Đã giao công dân)"
+                style="flex:1;padding:5px 7px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;" />
+              <button id="btn-manual-update-status" class="btn btn-primary"
+                style="padding:5px 10px;font-size:11px;white-space:nowrap;">Lưu lại</button>
             </div>
             <div id="manual-status-msg" class="status-msg" style="margin-top:4px;"></div>
           </div>
@@ -405,24 +463,42 @@
       <!-- 8. BÁO CÁO CUỐI NGÀY (THU GỌN) -->
       <div class="config-card" style="margin-top:8px;background:#f0f9ff;border:1px solid #bae6fd;">
         <details>
-          <summary style="font-size:11.5px;font-weight:700;color:#0369a1;cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
+          <summary
+            style="font-size:11.5px;font-weight:700;color:#0369a1;cursor:pointer;display:flex;justify-content:space-between;align-items:center;">
             <span>📑 Xem nhanh Báo cáo cuối ngày</span>
-            <span style="font-size:10px;background:#e0f2fe;color:#0284c7;padding:1px 6px;border-radius:8px;">Một cửa</span>
+            <span style="font-size:10px;background:#e0f2fe;color:#0284c7;padding:1px 6px;border-radius:8px;">Một
+              cửa</span>
           </summary>
           <div style="margin-top:8px;">
             <div class="form-group" style="margin-bottom:6px;">
               <label style="font-size:11px;font-weight:600;color:#334155;">Họ và tên cán bộ:</label>
-              <input type="text" id="report-officer-name" placeholder="Ví dụ: Phạm Ngọc Hòa" style="padding:6px 8px;font-size:11.5px;border:1px solid #cbd5e1;border-radius:4px;width:100%;box-sizing:border-box;" />
+              <input type="text" id="report-officer-name" placeholder="Ví dụ: Phạm Ngọc Hòa"
+                style="padding:6px 8px;font-size:11.5px;border:1px solid #cbd5e1;border-radius:4px;width:100%;box-sizing:border-box;" />
             </div>
             <div class="form-group" style="margin-bottom:8px;">
               <label style="font-size:11px;font-weight:600;color:#334155;">Đơn vị công tác:</label>
-              <input type="text" id="report-officer-ward" placeholder="Ví dụ: UBND phường Ngũ Hành Sơn" style="padding:6px 8px;font-size:11.5px;border:1px solid #cbd5e1;border-radius:4px;width:100%;box-sizing:border-box;" />
+              <input type="text" id="report-officer-ward" placeholder="Ví dụ: UBND phường Ngũ Hành Sơn"
+                style="padding:6px 8px;font-size:11.5px;border:1px solid #cbd5e1;border-radius:4px;width:100%;box-sizing:border-box;" />
             </div>
-            <button id="btn-submit-report" class="btn btn-primary" style="width:100%;padding:7px;font-size:11.5px;font-weight:700;">
+            <button id="btn-submit-report" class="btn btn-primary"
+              style="width:100%;padding:7px;font-size:11.5px;font-weight:700;">
               📄 Tạo bảng báo cáo hôm nay
             </button>
-            <div id="report-preview-box" style="display:none;margin-top:10px;padding:10px;background:#ffffff;border:1px solid #86efac;border-radius:6px;">
+            <div id="report-preview-box"
+              style="display:none;margin-top:10px;padding:10px;background:#ffffff;border:1px solid #86efac;border-radius:6px;">
               <!-- Rendered report preview -->
+            </div>
+            <div style="margin-top:8px;padding-top:8px;border-top:1px dashed #bae6fd;">
+              <label style="font-size:11px;font-weight:600;color:#334155;">Xuất dữ liệu ngày của cán bộ:</label>
+              <div style="display:flex;gap:6px;margin-top:4px;">
+                <input type="date" id="export-daily-date"
+                  style="flex:1;padding:5px 7px;font-size:11px;border:1px solid #cbd5e1;border-radius:4px;" />
+                <button id="btn-export-daily-data" type="button" class="btn btn-secondary"
+                  style="padding:5px 10px;font-size:11px;white-space:nowrap;"
+                  title="Tải file JSON đúng định dạng máy chủ 766 (POST /api/ext766/events)">📤 Xuất dữ liệu
+                  ngày</button>
+              </div>
+              <div id="export-daily-msg" style="font-size:10.5px;margin-top:4px;"></div>
             </div>
           </div>
         </details>
@@ -438,4 +514,5 @@
   <script src="officerReport.js"></script>
   <script src="popup.js"></script>
 </body>
+
 </html>

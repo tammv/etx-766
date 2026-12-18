@@ -54,6 +54,16 @@ function appendTimelineEntry(record, eventObj, note) {
     source: eventObj.source,
     note: note || "",
     timestamp: eventObj.timestamp,
+    // Cờ tại đúng thời điểm thao tác: xuất dữ liệu ngày cũ phản ánh đúng lúc đó,
+    // không bị trạng thái hiện tại của hồ sơ ghi đè.
+    procedureCode: eventObj.procedureCode || record.procedureCode || "",
+    hasFee: eventObj.hasFee !== false,
+    paymentStatus: eventObj.paymentStatus || "unpaid",
+    digitizedCount: Number(eventObj.digitizedCount) || 0,
+    hasSignedResult: Boolean(eventObj.hasSignedResult || record.hasSignedResult),
+    savedToRepo: Boolean(eventObj.savedToRepo || record.savedToRepo),
+    syncStatus: eventObj.syncStatus || "ok",
+    dueDate: eventObj.dueDate || null,
   });
 }
 
@@ -398,6 +408,16 @@ async function flushEventQueue(backendSyncUrl, deviceKey) {
   if (queue.length === 0 || !url) {
     return { flushed: 0, remaining: queue.length, skipped: !url };
   }
+  // Chưa nhập mã kết nối: không gửi (máy chủ sẽ trả 401 và máy bị đánh dấu nhầm
+  // là "bị thu hồi"). Giữ nguyên hàng đợi để gửi sau khi kết nối / xuất file ngày.
+  if (!key) {
+    return {
+      flushed: 0,
+      remaining: queue.length,
+      skipped: true,
+      notActivated: true,
+    };
+  }
   const headers = { "Content-Type": "application/json" };
   if (key) headers.Authorization = `Device ${key}`;
   try {
@@ -432,6 +452,138 @@ async function flushEventQueue(backendSyncUrl, deviceKey) {
       error: err.message,
     };
   }
+}
+
+// ===== Xuất dữ liệu ngày của cán bộ (định dạng body POST /api/ext766/events) =====
+const EXPORT_DOSSIER_GARBAGE_RE =
+  /[|@<>]|^(auto-|select|appbtp|default|button|null|undefined)/i;
+const EXPORT_QUEUE_ONLY_FIELDS = [
+  "retryCount", "queuedAt", "lastError", "scoreSnapshot",
+  "actionLabel", "officerId", "assignee", "note",
+];
+
+/** Ngày (YYYY-MM-DD) theo giờ Việt Nam (UTC+7) của một mốc thời gian. */
+function toVnDateKey(value) {
+  const ms = typeof value === "number" ? value : Date.parse(value || "");
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function isExportableDossierCode(code) {
+  const clean = String(code || "").trim();
+  return clean.length >= 6 && clean.length <= 80 &&
+    !EXPORT_DOSSIER_GARBAGE_RE.test(clean);
+}
+
+/** Lấy cờ đã lưu ở mốc thao tác; mốc cũ (trước khi có cờ riêng) thì lấy theo hồ sơ hiện tại. */
+function pickStepFlag(step, record, key, fallback) {
+  if (step && step[key] !== undefined && step[key] !== null) return step[key];
+  if (record && record[key] !== undefined && record[key] !== null) return record[key];
+  return fallback;
+}
+
+function buildEventFromTimeline(dossierId, record, step) {
+  const hasFee = pickStepFlag(step, record, "hasFee", true);
+  const paymentStatus = pickStepFlag(step, record, "paymentStatus", "unpaid");
+  const isFeeFree = hasFee === false || paymentStatus === "not_applicable";
+  return {
+    type: "dossier_transition",
+    eventId: String(step.eventId),
+    dossierCode: dossierId,
+    procedureCode: String(pickStepFlag(step, record, "procedureCode", "")).trim(),
+    fromStatus: Number(step.fromStatus) || 1,
+    toStatus: Number(step.toStatus) || 2,
+    source: step.source || "auto_click",
+    hasFee: !isFeeFree,
+    paymentStatus: isFeeFree ? "not_applicable" : paymentStatus,
+    digitizedCount: Number(pickStepFlag(step, record, "digitizedCount", 0)) || 0,
+    hasSignedResult: Boolean(pickStepFlag(step, record, "hasSignedResult", false)),
+    savedToRepo: Boolean(pickStepFlag(step, record, "savedToRepo", false)),
+    syncStatus: pickStepFlag(step, record, "syncStatus", "ok"),
+    dueDate: pickStepFlag(step, record, "dueDate", null),
+    timestamp: step.timestamp,
+  };
+}
+
+function cleanQueuedEvent(evt) {
+  const out = { ...evt };
+  EXPORT_QUEUE_ONLY_FIELDS.forEach((k) => delete out[k]);
+  if (!out.type) out.type = "dossier_transition";
+  return out;
+}
+
+/**
+ * Gom sự kiện của 1 ngày (giờ VN) từ timeline hồ sơ + hàng đợi chưa gửi.
+ * - Trùng eventId: ưu tiên bản trong hàng đợi (đầy đủ trường như lúc tạo).
+ * - Bỏ mốc "open_*" (chỉ ghi nhận cục bộ, extension không bao giờ gửi lên máy chủ).
+ * - Kết quả `events` đúng schema máy chủ nhận ở POST /api/ext766/events.
+ */
+function buildDailyOfficerExport(dossierStates, queue, dateKey, meta) {
+  const day = dateKey || toVnDateKey(Date.now());
+  const byId = new Map();
+
+  Object.entries(dossierStates || {}).forEach(([id, rec]) => {
+    if (!rec || !isExportableDossierCode(id)) return;
+    (Array.isArray(rec.timeline) ? rec.timeline : []).forEach((step) => {
+      if (!step || !step.eventId) return;
+      const eid = String(step.eventId);
+      if (eid.startsWith("open_") || eid.length > 80) return;
+      if (toVnDateKey(step.timestamp) !== day) return;
+      byId.set(eid, {
+        evt: buildEventFromTimeline(id, rec, step),
+        pending: false,
+        legacy: step.paymentStatus === undefined,
+      });
+    });
+  });
+
+  (Array.isArray(queue) ? queue : []).forEach((q) => {
+    if (!q || !q.eventId || !isExportableDossierCode(q.dossierCode)) return;
+    if (toVnDateKey(q.timestamp) !== day) return;
+    byId.set(String(q.eventId), { evt: cleanQueuedEvent(q), pending: true });
+  });
+
+  // Mốc lấy từ lịch sử thao tác mà chưa có cờ riêng (dữ liệu trước khi nâng cấp)
+  const legacySteps = Array.from(byId.values()).filter((i) => i.legacy).length;
+  const items = Array.from(byId.values()).sort(
+    (a, b) => Date.parse(a.evt.timestamp) - Date.parse(b.evt.timestamp)
+  );
+  const events = items.map((i) => i.evt);
+  const dossierCodes = new Set(events.map((e) => e.dossierCode));
+  const statusCounts = {};
+  events.forEach((e) => {
+    statusCounts[e.toStatus] = (statusCounts[e.toStatus] || 0) + 1;
+  });
+  const m = meta || {};
+
+  return {
+    format: "ext766-officer-daily-events",
+    version: 1,
+    date: day,
+    generatedAt: new Date().toISOString(),
+    officer: {
+      name: m.officerName || "",
+      officerId: m.officerId || "",
+      unitId: m.unitId || "",
+      unitName: m.unitName || "",
+      // false: máy chưa nhập mã kết nối -> máy chủ chưa biết sự kiện thuộc cán bộ nào,
+      // khi nạp phải chỉ định cán bộ/đơn vị (không tự gán được qua device key).
+      deviceLinked: Boolean(m.officerId && m.unitId),
+    },
+    summary: {
+      totalEvents: events.length,
+      pendingNotSynced: items.filter((i) => i.pending).length,
+      // > 0: các mốc này ghi trước khi extension lưu cờ riêng, cờ lấy theo hồ sơ hiện tại
+      flagsFromCurrentState: legacySteps,
+      dossierCount: dossierCodes.size,
+      statusCounts,
+      score766: m.score766 !== undefined ? m.score766 : null,
+      scoreTier: m.scoreTier || "",
+      scoreBreakdown: m.scoreBreakdown || null,
+    },
+    // Máy chủ chỉ đọc trường này (POST /api/ext766/events nhận tối đa 100 sự kiện/lần)
+    events,
+  };
 }
 
 function resolveReceptionMs(record, nowMs) {
