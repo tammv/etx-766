@@ -4,7 +4,12 @@ const STORAGE_EVENT_QUEUE = "ETX_766_EVENT_QUEUE";
 const STORAGE_OFFICER_INFO = "ETX_766_OFFICER_INFO";
 const STORAGE_DEVICE_AUTH = "ETX_766_DEVICE_AUTH";
 const DEFAULT_HCCCD_BASE_URL = "https://hccd.danang.gov.vn/svc/ms/canbo/api/ext766";
-const MAX_QUEUE_SIZE = 500;
+// Hàng đợi chưa gửi: giữ đủ ~2 tuần làm việc khi máy chưa kết nối (trước đây 500 -> mất dữ liệu sau 2 ngày).
+const MAX_QUEUE_SIZE = 5000;
+const QUEUE_WARN_SIZE = 300;
+const STORAGE_QUEUE_DROPPED = "ETX_766_QUEUE_DROPPED";
+// Máy chủ nhận tối đa 100 sự kiện / lần (MAX_EVENTS_BATCH) -> gửi theo lô.
+const FLUSH_BATCH_SIZE = 100;
 
 function generateEventId() {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -36,6 +41,9 @@ function createDossierEvent(params) {
     savedToRepo: Boolean(
       params.savedToRepo || (params.kpiFlags && params.kpiFlags.savedToRepo)
     ),
+    csdlChecked: Boolean(
+      params.csdlChecked || (params.kpiFlags && params.kpiFlags.csdlChecked)
+    ),
     syncStatus: params.syncStatus || "ok",
     dueDate: params.dueDate || null,
     timestamp: params.timestamp || nowIso,
@@ -62,6 +70,7 @@ function appendTimelineEntry(record, eventObj, note) {
     digitizedCount: Number(eventObj.digitizedCount) || 0,
     hasSignedResult: Boolean(eventObj.hasSignedResult || record.hasSignedResult),
     savedToRepo: Boolean(eventObj.savedToRepo || record.savedToRepo),
+    csdlChecked: Boolean(eventObj.csdlChecked || record.csdlChecked),
     syncStatus: eventObj.syncStatus || "ok",
     dueDate: eventObj.dueDate || null,
   });
@@ -89,15 +98,13 @@ function syncDossierMetadata(record, payload, statusCode, nowIso) {
   ) {
     record.paymentStatus = payload.paymentStatus;
   }
-  if (
-    statusCode === 6 ||
-    (record.transitions && record.transitions[6]) ||
-    (statusCode === 10 &&
-      record.hasFee !== false &&
-      record.paymentStatus !== "not_applicable")
-  ) {
+  // Đã qua bước thu phí (Mã 6) thì có phí. Không còn tự đặt "đã thanh toán" khi lên Mã 10:
+  // trạng thái thanh toán chỉ lấy từ chữ đọc được trên trang hoặc thao tác thu phí thật.
+  if (statusCode === 6 || (record.transitions && record.transitions[6])) {
     record.hasFee = true;
-    record.paymentStatus = "paid";
+    if (record.paymentStatus !== "paid") {
+      record.paymentStatus = payload.paymentStatus === "paid" ? "paid" : "qr_pending";
+    }
   }
   if (Number(payload.digitizedCount) > 0) {
     record.digitizedCount = Math.max(
@@ -129,10 +136,17 @@ async function enqueueDossierEvent(eventObj) {
     ? store[STORAGE_EVENT_QUEUE]
     : [];
   queue.push({ ...eventObj, retryCount: 0, queuedAt: Date.now() });
-  const trimmed = queue.length > MAX_QUEUE_SIZE
-    ? queue.slice(queue.length - MAX_QUEUE_SIZE)
-    : queue;
-  await chrome.storage.local.set({ [STORAGE_EVENT_QUEUE]: trimmed });
+  const update = {};
+  let trimmed = queue;
+  if (queue.length > MAX_QUEUE_SIZE) {
+    // Chỉ cắt khi vượt trần rất lớn; ghi lại số đã bỏ để hiển thị cảnh báo, không âm thầm mất
+    const dropped = queue.length - MAX_QUEUE_SIZE;
+    trimmed = queue.slice(dropped);
+    const prev = await chrome.storage.local.get(STORAGE_QUEUE_DROPPED);
+    update[STORAGE_QUEUE_DROPPED] = (Number(prev[STORAGE_QUEUE_DROPPED]) || 0) + dropped;
+  }
+  update[STORAGE_EVENT_QUEUE] = trimmed;
+  await chrome.storage.local.set(update);
   return trimmed.length;
 }
 
@@ -420,38 +434,87 @@ async function flushEventQueue(backendSyncUrl, deviceKey) {
   }
   const headers = { "Content-Type": "application/json" };
   if (key) headers.Authorization = `Device ${key}`;
-  try {
-    const resp = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ events: queue }),
-    });
-    if (resp.status === 401) {
-      auth.revoked = true;
-      await chrome.storage.local.set({ [STORAGE_DEVICE_AUTH]: auth });
-      return {
-        flushed: 0,
-        remaining: queue.length,
-        revoked: true,
-        error: "Thiết bị đã bị Lãnh đạo thu hồi",
-      };
+  // Gửi từng lô <= FLUSH_BATCH_SIZE (máy chủ trả 400 nếu > 100). Lô nào gửi xong mới xóa khỏi hàng đợi,
+  // lỗi giữa chừng thì giữ lại phần chưa gửi để lần sau gửi tiếp (máy chủ tự bỏ trùng theo eventId).
+  const sentIds = new Set();
+  let flushed = 0;
+  let failure = null;
+  for (let i = 0; i < queue.length; i += FLUSH_BATCH_SIZE) {
+    const batch = queue.slice(i, i + FLUSH_BATCH_SIZE);
+    try {
+      const resp = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ events: batch.map(cleanQueuedEventForSend) }),
+      });
+      if (resp.status === 401) {
+        auth.revoked = true;
+        await chrome.storage.local.set({ [STORAGE_DEVICE_AUTH]: auth });
+        failure = { revoked: true, error: "Thiết bị đã bị Lãnh đạo thu hồi" };
+        break;
+      }
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      batch.forEach((item) => sentIds.add(item.eventId));
+      flushed += batch.length;
+    } catch (err) {
+      failure = { error: err.message };
+      break;
     }
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    await chrome.storage.local.set({ [STORAGE_EVENT_QUEUE]: [] });
-    return { flushed: queue.length, remaining: 0, skipped: false };
-  } catch (err) {
-    const updated = queue.map((item) => ({
-      ...item,
-      retryCount: (item.retryCount || 0) + 1,
-      lastError: err.message,
-    }));
-    await chrome.storage.local.set({ [STORAGE_EVENT_QUEUE]: updated });
-    return {
-      flushed: 0,
-      remaining: updated.length,
-      error: err.message,
-    };
   }
+  // Đọc lại hàng đợi (có thể đã thêm sự kiện mới trong lúc gửi) rồi chỉ bỏ phần đã gửi xong
+  const latest = await chrome.storage.local.get(STORAGE_EVENT_QUEUE);
+  const current = Array.isArray(latest[STORAGE_EVENT_QUEUE]) ? latest[STORAGE_EVENT_QUEUE] : [];
+  const remainingItems = current
+    .filter((item) => !sentIds.has(item.eventId))
+    .map((item) => (failure && failure.error && !failure.revoked
+      ? { ...item, retryCount: (item.retryCount || 0) + 1, lastError: failure.error }
+      : item));
+  const update = { [STORAGE_EVENT_QUEUE]: remainingItems };
+  if (remainingItems.length === 0) update[STORAGE_QUEUE_DROPPED] = 0;
+  await chrome.storage.local.set(update);
+  if (failure) {
+    return { flushed, remaining: remainingItems.length, ...failure };
+  }
+  return { flushed, remaining: remainingItems.length, skipped: false };
+}
+
+const DONE_RETENTION_DAYS = 7;
+const FOLLOW_ONLY_RETENTION_DAYS = 3;
+
+/**
+ * Dọn hồ sơ cũ khỏi máy (không ảnh hưởng dữ liệu máy chủ):
+ *  - hồ sơ đã kết thúc (Mã 10/3/7/8) quá DONE_RETENTION_DAYS ngày;
+ *  - hồ sơ chỉ theo dõi (bôi đen/mở xem) quá FOLLOW_ONLY_RETENTION_DAYS ngày.
+ * Hồ sơ còn sự kiện chưa gửi trong hàng đợi luôn được giữ lại (để còn xuất dữ liệu ngày).
+ */
+function pruneOldDossierStates(states, queue, nowMs) {
+  const keepIds = new Set((queue || []).map((q) => q && q.dossierCode).filter(Boolean));
+  const out = {};
+  let removed = 0;
+  for (const [id, rec] of Object.entries(states || {})) {
+    if (!rec) continue;
+    const ts = Date.parse(rec.updatedAt || rec.statusEnteredAt || "") || nowMs;
+    const ageDays = (nowMs - ts) / 86400000;
+    const isDone = [3, 7, 8, 10].includes(Number(rec.currentStatus));
+    const expired = (rec.followOnly && ageDays > FOLLOW_ONLY_RETENTION_DAYS) ||
+      (isDone && ageDays > DONE_RETENTION_DAYS);
+    if (expired && !keepIds.has(id)) {
+      removed += 1;
+      continue;
+    }
+    out[id] = rec;
+  }
+  return { states: out, removed };
+}
+
+/** Bỏ các trường chỉ dùng nội bộ hàng đợi trước khi gửi máy chủ. */
+function cleanQueuedEventForSend(item) {
+  const out = { ...item };
+  delete out.retryCount;
+  delete out.queuedAt;
+  delete out.lastError;
+  delete out.scoreSnapshot;
+  return out;
 }
 
 // ===== Xuất dữ liệu ngày của cán bộ (định dạng body POST /api/ext766/events) =====
@@ -482,6 +545,16 @@ function pickStepFlag(step, record, key, fallback) {
   return fallback;
 }
 
+function parseReceivedDateFromDossierCode(code) {
+  const m = String(code || "").match(/-(\d{2})(\d{2})(\d{2})-/);
+  if (!m) return null;
+  const year = 2000 + parseInt(m[1], 10);
+  const month = parseInt(m[2], 10);
+  const day = parseInt(m[3], 10);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return `${year}-${m[2]}-${m[3]}`;
+}
+
 function buildEventFromTimeline(dossierId, record, step) {
   const hasFee = pickStepFlag(step, record, "hasFee", true);
   const paymentStatus = pickStepFlag(step, record, "paymentStatus", "unpaid");
@@ -491,6 +564,7 @@ function buildEventFromTimeline(dossierId, record, step) {
     eventId: String(step.eventId),
     dossierCode: dossierId,
     procedureCode: String(pickStepFlag(step, record, "procedureCode", "")).trim(),
+    receivedDate: parseReceivedDateFromDossierCode(dossierId),
     fromStatus: Number(step.fromStatus) || 1,
     toStatus: Number(step.toStatus) || 2,
     source: step.source || "auto_click",
@@ -499,6 +573,7 @@ function buildEventFromTimeline(dossierId, record, step) {
     digitizedCount: Number(pickStepFlag(step, record, "digitizedCount", 0)) || 0,
     hasSignedResult: Boolean(pickStepFlag(step, record, "hasSignedResult", false)),
     savedToRepo: Boolean(pickStepFlag(step, record, "savedToRepo", false)),
+    csdlChecked: Boolean(pickStepFlag(step, record, "csdlChecked", false)),
     syncStatus: pickStepFlag(step, record, "syncStatus", "ok"),
     dueDate: pickStepFlag(step, record, "dueDate", null),
     timestamp: step.timestamp,
@@ -550,9 +625,36 @@ function buildDailyOfficerExport(dossierStates, queue, dateKey, meta) {
   );
   const events = items.map((i) => i.evt);
   const dossierCodes = new Set(events.map((e) => e.dossierCode));
-  const statusCounts = {};
+  let todayNewDossierCount = 0;
+  let carryOverDossierCount = 0;
+  let csdlCheckedCount = 0;
+  dossierCodes.forEach((code) => {
+    const recDate = parseReceivedDateFromDossierCode(code);
+    if (recDate && recDate < day) carryOverDossierCount += 1;
+    else todayNewDossierCount += 1;
+    const rec = dossierStates && dossierStates[code];
+    if (rec && rec.csdlChecked) csdlCheckedCount += 1;
+  });
+  // statusCounts: số HỒ SƠ theo trạng thái cuối trong ngày (trước đây đếm số lượt -> "Mã 4: 44"
+  // trong khi chỉ 6 hồ sơ dừng ở Mã 4). Số lượt theo mã đích giữ ở eventStatusCounts.
+  const lastByDossier = new Map();
+  const eventStatusCounts = {};
   events.forEach((e) => {
-    statusCounts[e.toStatus] = (statusCounts[e.toStatus] || 0) + 1;
+    eventStatusCounts[e.toStatus] = (eventStatusCounts[e.toStatus] || 0) + 1;
+    lastByDossier.set(e.dossierCode, e.toStatus);
+  });
+  const statusCounts = {};
+  lastByDossier.forEach((st) => {
+    statusCounts[st] = (statusCounts[st] || 0) + 1;
+  });
+  // Tách khối lượng: thao tác thật / mốc tự bù (Mã 9 khi trả KQ) / cán bộ chốt tay
+  const actionBreakdown = { realActions: 0, autoInferred: 0, manualOfficer: 0 };
+  const selfReceived = new Set();
+  events.forEach((e) => {
+    if (e.source === "auto_inferred") actionBreakdown.autoInferred += 1;
+    else if (e.source === "manual_officer") actionBreakdown.manualOfficer += 1;
+    else actionBreakdown.realActions += 1;
+    if (e.toStatus === 2 && e.source !== "manual_officer") selfReceived.add(e.dossierCode);
   });
   const m = meta || {};
 
@@ -566,17 +668,20 @@ function buildDailyOfficerExport(dossierStates, queue, dateKey, meta) {
       officerId: m.officerId || "",
       unitId: m.unitId || "",
       unitName: m.unitName || "",
-      // false: máy chưa nhập mã kết nối -> máy chủ chưa biết sự kiện thuộc cán bộ nào,
-      // khi nạp phải chỉ định cán bộ/đơn vị (không tự gán được qua device key).
       deviceLinked: Boolean(m.officerId && m.unitId),
     },
     summary: {
       totalEvents: events.length,
       pendingNotSynced: items.filter((i) => i.pending).length,
-      // > 0: các mốc này ghi trước khi extension lưu cờ riêng, cờ lấy theo hồ sơ hiện tại
       flagsFromCurrentState: legacySteps,
       dossierCount: dossierCodes.size,
+      todayNewDossierCount,
+      carryOverDossierCount,
+      csdlCheckedCount,
+      selfReceivedDossierCount: selfReceived.size,
+      ...actionBreakdown,
       statusCounts,
+      eventStatusCounts,
       score766: m.score766 !== undefined ? m.score766 : null,
       scoreTier: m.scoreTier || "",
       scoreBreakdown: m.scoreBreakdown || null,
@@ -649,7 +754,13 @@ function computeDossierMetrics(record, nowMs) {
   );
   const dueMs = resolveDefaultDueMs(record, startMs);
   const refMs = Number(record.currentStatus) >= 9 ? endMs : nowMs;
-  const hoursToDue = Math.round(((dueMs - refMs) / 3600000) * 10) / 10;
+  let hoursToDue = Math.round(((dueMs - refMs) / 3600000) * 10) / 10;
+  const recDate = parseReceivedDateFromDossierCode(record.dossierId);
+  const todayKey = toVnDateKey(nowMs);
+  if (!record.dueDate && recDate && recDate < todayKey &&
+      Number(record.currentStatus) >= 9 && hoursToDue < 0) {
+    hoursToDue = 0;
+  }
   return { heldHours, hoursToDue };
 }
 

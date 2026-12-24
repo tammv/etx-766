@@ -474,12 +474,11 @@ function attachRecordButtonHandler(modal) {
   };
 }
 
+/** Đã thật sự qua bước thu phí (Mã 6). Mã 10 không còn tự coi là đã thanh toán. */
 function hasPassedCode6(d) {
   if (!d) return false;
   const st = Number(d.currentStatus) || 0;
-  const isFeeFree = d.hasFee === false || d.paymentStatus === "not_applicable";
   if (st === 6) return true;
-  if (st === 10 && !isFeeFree) return true;
   if (d.transitions && d.transitions[6]) return true;
   return (d.timeline || []).some((stItem) => Number(stItem.toStatus) === 6);
 }
@@ -521,11 +520,12 @@ function buildStatusSelectHtml(d) {
     `${opts}</select>`;
 }
 
-function buildDossierTableRowsHtml(dossiers) {
+function buildDossierTableRowsHtml(dossiers, selectedSet) {
   if (!dossiers.length) {
-    return `<tr><td colspan="6" style="padding:18px;text-align:center;color:#64748b;">Chưa có hồ sơ nào phù hợp bộ lọc.</td></tr>`;
+    return `<tr><td colspan="7" style="padding:18px;text-align:center;color:#64748b;">Chưa có hồ sơ nào phù hợp bộ lọc.</td></tr>`;
   }
   return dossiers.map((d) => {
+    const isChecked = selectedSet && selectedSet.has(d.dossierId);
     const syncTag = d.syncStatus === "suspected_unsynced"
       ? `<span style="background:#fee2e2;color:#b91c1c;padding:1px 6px;border-radius:4px;font-size:10.5px;font-weight:700;margin-left:6px;white-space:nowrap;">Treo đồng bộ</span>`
       : "";
@@ -550,6 +550,9 @@ function buildDossierTableRowsHtml(dossiers) {
       : `<button type="button" class="etx-modal-flag-sync" data-id="${d.dossierId}" style="background:#fff7ed;color:#c2410c;border:1px solid #fdba74;border-radius:6px;padding:4px 9px;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;">⚠️ Treo đồng bộ</button>`;
     return `
       <tr style="border-bottom:1px solid #e2e8f0;${d._urgentMessage ? "background:#fffafa;" : ""}">
+        <td style="padding:10px 6px;text-align:center;vertical-align:top;">
+          <input type="checkbox" class="etx-modal-row-chk" data-id="${d.dossierId}"${isChecked ? " checked" : ""} style="width:15px;height:15px;cursor:pointer;" />
+        </td>
         <td style="padding:10px 10px;vertical-align:top;">
           <div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">
             <strong style="color:#0b3d7a;font-size:13px;white-space:nowrap;">${d.dossierId}</strong>${syncTag}
@@ -582,44 +585,64 @@ function buildDossierTableRowsHtml(dossiers) {
 
 function buildDossierListPanelHtml() {
   const chipStyle = "border:1px solid #cbd5e1;background:#f8fafc;color:#334155;" +
-    "padding:4px 9px;border-radius:14px;font-size:11.5px;font-weight:600;cursor:pointer;";
+    "padding:5px 11px;border-radius:16px;font-size:12px;font-weight:600;" +
+    "cursor:pointer;white-space:nowrap;";
   return `
-    <div id="etx-modal-chips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
-      <button type="button" class="etx-filter-chip" data-chip="all" style="${chipStyle}background:#003366;color:#fff;border-color:#003366;">Tất cả</button>
-      <button type="button" class="etx-filter-chip" data-chip="urgent" style="${chipStyle}">⏰ Cần xử lý gấp</button>
-      <button type="button" class="etx-filter-chip" data-chip="recent" style="${chipStyle}">🕒 Xử lý gần đây</button>
-      <button type="button" class="etx-filter-chip" data-chip="active" style="${chipStyle}">⏳ Đang xử lý</button>
-      <button type="button" class="etx-filter-chip" data-chip="done" style="${chipStyle}">✅ Đã duyệt / trả</button>
-      <button type="button" class="etx-filter-chip" data-chip="sync" style="${chipStyle}">⚠️ Treo đồng bộ</button>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:10px;">
+      <div id="etx-modal-chips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+        <button type="button" class="etx-filter-chip" data-chip="all" style="${chipStyle}background:#003366;color:#fff;border-color:#003366;">Tất cả</button>
+        <button type="button" class="etx-filter-chip" data-chip="urgent" style="${chipStyle}">⏰ Cần xử lý gấp</button>
+        <button type="button" class="etx-filter-chip" data-chip="recent" style="${chipStyle}">🕒 Xử lý gần đây</button>
+        <button type="button" class="etx-filter-chip" data-chip="active" style="${chipStyle}">⏳ Đang xử lý</button>
+        <button type="button" class="etx-filter-chip" data-chip="done" style="${chipStyle}">✅ Đã duyệt / trả</button>
+        <button type="button" class="etx-filter-chip" data-chip="sync" style="${chipStyle}">⚠️ Treo đồng bộ</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 165px 175px;gap:8px;align-items:center;">
+        <input id="etx-modal-search" type="text" placeholder="🔍 Tìm theo mã hồ sơ hoặc mã TTHC..." style="height:34px;padding:0 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;background:#fff;" />
+        <select id="etx-modal-pay-filter" style="height:34px;padding:0 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;background:#fff;">
+          <option value="all">Tất cả phí</option>
+          <option value="unpaid">Chưa thanh toán</option>
+          <option value="paid">Đã thanh toán</option>
+          <option value="free">Miễn phí</option>
+        </select>
+        <select id="etx-modal-dig-filter" style="height:34px;padding:0 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;background:#fff;">
+          <option value="all">Tất cả số hóa</option>
+          <option value="none">Chưa số hóa (0 file)</option>
+          <option value="done">Đã số hóa (≥1 file)</option>
+        </select>
+      </div>
     </div>
-    <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
-      <input id="etx-modal-search" type="text" placeholder="Tìm mã hồ sơ hoặc mã TTHC..." style="flex:1;min-width:190px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;" />
-      <select id="etx-modal-pay-filter" style="padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
-        <option value="all">Tất cả phí</option>
-        <option value="unpaid">Chưa thanh toán</option>
-        <option value="paid">Đã thanh toán</option>
-        <option value="free">Miễn phí</option>
-      </select>
-      <select id="etx-modal-dig-filter" style="padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
-        <option value="all">Tất cả số hóa</option>
-        <option value="none">Chưa số hóa (0 file)</option>
-        <option value="done">Đã số hóa (≥1 file)</option>
-      </select>
+    <div id="etx-modal-bulk-bar" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12px;">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span id="etx-bulk-count" style="font-weight:700;color:#1e40af;white-space:nowrap;">Đã chọn: 0 HS</span>
+        <select id="etx-bulk-status-select" style="height:30px;padding:0 8px;border:1px solid #93c5fd;border-radius:6px;font-size:12px;background:#fff;font-weight:600;color:#0f172a;">
+          <option value="10">Mã 10 — Đã trả KQ</option>
+          <option value="9">Mã 9 — Đã xử lý xong</option>
+          <option value="6">Mã 6 — Đã thanh toán</option>
+          <option value="4">Mã 4 — Đang xử lý</option>
+          <option value="2">Mã 2 — Tiếp nhận</option>
+        </select>
+        <button type="button" id="etx-btn-bulk-apply" style="height:30px;background:#0284c7;color:#fff;border:none;border-radius:6px;padding:0 12px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;">⚡ Cập nhật đã chọn</button>
+      </div>
+      <button type="button" id="etx-btn-bulk-finish-all" style="height:30px;background:#16a34a;color:#fff;border:none;border-radius:6px;padding:0 12px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;" title="Chốt Mã 10 cho các hồ sơ đã được Lãnh đạo duyệt (Mã 9) trong bộ lọc hiện tại">✅ Chốt Mã 10 cho HS đã duyệt (Mã 9)</button>
     </div>
-    <div style="max-height:58vh;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;">
+    <div style="max-height:48vh;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;background:#fff;">
       <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
-        <thead>
-          <tr style="background:#f8fafc;border-bottom:1px solid #cbd5e1;color:#334155;">
-            <th style="padding:10px 10px;text-align:left;min-width:250px;">Mã hồ sơ &amp; Timeline</th>
-            <th style="padding:10px 8px;text-align:center;width:155px;">Trạng thái (chỉnh sửa)</th>
-            <th style="padding:10px 8px;text-align:center;width:125px;">Số hóa</th>
-            <th style="padding:10px 8px;text-align:center;width:95px;">Phí</th>
-            <th style="padding:10px 8px;text-align:center;width:75px;">Giữ</th>
-            <th style="padding:10px 8px;text-align:center;width:135px;">Thao tác</th>
+        <thead style="position:sticky;top:0;z-index:2;">
+          <tr style="background:#f1f5f9;border-bottom:1px solid #cbd5e1;color:#334155;">
+            <th style="padding:9px 6px;text-align:center;width:36px;">
+              <input type="checkbox" id="etx-modal-check-all" title="Chọn / bỏ chọn tất cả đang hiển thị" style="width:15px;height:15px;cursor:pointer;" />
+            </th>
+            <th style="padding:9px 10px;text-align:left;min-width:260px;">Mã hồ sơ &amp; Timeline</th>
+            <th style="padding:9px 8px;text-align:center;width:165px;white-space:nowrap;">Trạng thái</th>
+            <th style="padding:9px 8px;text-align:center;width:120px;white-space:nowrap;">Số hóa</th>
+            <th style="padding:9px 8px;text-align:center;width:105px;white-space:nowrap;">Phí</th>
+            <th style="padding:9px 8px;text-align:center;width:65px;white-space:nowrap;">Giữ</th>
+            <th style="padding:9px 8px;text-align:center;width:130px;white-space:nowrap;">Thao tác</th>
           </tr>
         </thead>
         <tbody id="etx-modal-dossier-tbody">
-          <tr><td colspan="6" style="padding:18px;text-align:center;color:#64748b;">Đang tải danh sách hồ sơ...</td></tr>
+          <tr><td colspan="7" style="padding:20px;text-align:center;color:#64748b;">Đang tải danh sách hồ sơ...</td></tr>
         </tbody>
       </table>
     </div>`;
@@ -682,13 +705,70 @@ function updateModalChipCounts(modal, allDossiers, activeChip) {
   });
 }
 
+function applyLocalDossierStatusChange(target, nextCode) {
+  if (!target) return;
+  target.currentStatus = nextCode;
+  target.followOnly = false;
+  if (nextCode >= 9) target._urgentMessage = "";
+  if (nextCode === 6) {
+    target.hasFee = true;
+    if (target.paymentStatus !== "paid") target.paymentStatus = "qr_pending";
+  }
+  if (nextCode >= 2 && (target.digitizedCount || 0) === 0) {
+    target.digitizedCount = 1;
+  }
+}
+
 function bindDossierListModalEvents(modal, allDossiers) {
   const searchEl = modal.querySelector("#etx-modal-search");
   const payEl = modal.querySelector("#etx-modal-pay-filter");
   const digEl = modal.querySelector("#etx-modal-dig-filter");
   const tbody = modal.querySelector("#etx-modal-dossier-tbody");
+  const checkAllEl = modal.querySelector("#etx-modal-check-all");
+  const bulkCountEl = modal.querySelector("#etx-bulk-count");
+  const bulkStatusEl = modal.querySelector("#etx-bulk-status-select");
+  const bulkApplyBtn = modal.querySelector("#etx-btn-bulk-apply");
+  const bulkFinishBtn = modal.querySelector("#etx-btn-bulk-finish-all");
   if (!tbody) return;
   let activeChip = "all";
+  let lastFiltered = [];
+  const selectedIds = new Set();
+
+  const updateBulkHeader = () => {
+    if (bulkCountEl) {
+      bulkCountEl.innerText = `Đã chọn: ${selectedIds.size} HS`;
+    }
+    if (checkAllEl) {
+      const visibleIds = lastFiltered.map((d) => d.dossierId);
+      checkAllEl.checked = visibleIds.length > 0 &&
+        visibleIds.every((id) => selectedIds.has(id));
+    }
+  };
+
+  const runBulkUpdate = (ids, nextCode) => {
+    if (!ids.length) {
+      showNotificationToast("⚠️ Chưa chọn hồ sơ nào để cập nhật.");
+      return;
+    }
+    chrome.runtime.sendMessage(
+      {
+        action: "BULK_UPDATE_DOSSIER_STATUS",
+        data: { dossierIds: ids, statusCode: nextCode },
+      },
+      (res) => {
+        if (res && res.success) {
+          ids.forEach((id) => {
+            const target = allDossiers.find((x) => x.dossierId === id);
+            applyLocalDossierStatusChange(target, nextCode);
+            selectedIds.delete(id);
+          });
+          if (res.scoreResult) showFloatingHud(res.scoreResult);
+          showNotificationToast(`✅ Đã cập nhật ${ids.length} hồ sơ ➔ Mã ${nextCode}`);
+          render();
+        }
+      }
+    );
+  };
 
   const render = () => {
     updateModalChipCounts(modal, allDossiers, activeChip);
@@ -699,7 +779,17 @@ function bindDossierListModalEvents(modal, allDossiers) {
       dig: digEl ? digEl.value : "all",
     };
     const list = allDossiers.filter((d) => matchesDossierModalFilter(d, state));
-    setSafeHtml(tbody, buildDossierTableRowsHtml(list));
+    lastFiltered = list;
+    setSafeHtml(tbody, buildDossierTableRowsHtml(list, selectedIds));
+    updateBulkHeader();
+    tbody.querySelectorAll(".etx-modal-row-chk").forEach((chk) => {
+      chk.onchange = () => {
+        const id = chk.getAttribute("data-id");
+        if (chk.checked) selectedIds.add(id);
+        else selectedIds.delete(id);
+        updateBulkHeader();
+      };
+    });
     tbody.querySelectorAll(".etx-modal-status-select").forEach((sel) => {
       sel.onchange = () => {
         const id = sel.getAttribute("data-id");
@@ -716,19 +806,7 @@ function bindDossierListModalEvents(modal, allDossiers) {
           (res) => {
             if (res && res.success) {
               const target = allDossiers.find((x) => x.dossierId === id);
-              if (target) {
-                target.currentStatus = nextCode;
-                const isFeeFree =
-                  target.hasFee === false ||
-                  target.paymentStatus === "not_applicable";
-                if (nextCode === 6 || (nextCode === 10 && !isFeeFree)) {
-                  target.hasFee = true;
-                  target.paymentStatus = "paid";
-                }
-                if (nextCode >= 2 && (target.digitizedCount || 0) === 0) {
-                  target.digitizedCount = 1;
-                }
-              }
+              applyLocalDossierStatusChange(target, nextCode);
               if (res.scoreResult) showFloatingHud(res.scoreResult);
               showNotificationToast(`Đã đổi ${id} ➔ Mã ${nextCode}`);
               render();
@@ -757,6 +835,51 @@ function bindDossierListModalEvents(modal, allDossiers) {
     });
   };
 
+  if (checkAllEl) {
+    checkAllEl.onchange = () => {
+      lastFiltered.forEach((d) => {
+        if (checkAllEl.checked) selectedIds.add(d.dossierId);
+        else selectedIds.delete(d.dossierId);
+      });
+      render();
+    };
+  }
+  if (bulkApplyBtn) {
+    bulkApplyBtn.onclick = () => {
+      const nextCode = Number(bulkStatusEl ? bulkStatusEl.value : 10);
+      runBulkUpdate(Array.from(selectedIds), nextCode);
+    };
+  }
+  if (bulkFinishBtn) {
+    bulkFinishBtn.onclick = () => {
+      // Chốt nhanh chỉ dành cho hồ sơ Lãnh đạo đã duyệt (Mã 9) mà chưa bấm Trả kết quả.
+      // Hồ sơ còn ở Mã 2/4/6 phải được xử lý thật trên phần mềm Một cửa, không chốt hộ.
+      const pool = selectedIds.size > 0
+        ? allDossiers.filter((d) => selectedIds.has(d.dossierId))
+        : lastFiltered;
+      const ready = pool.filter((d) => Number(d.currentStatus) === 9);
+      const notReady = pool.filter((d) => Number(d.currentStatus) < 9);
+      if (!ready.length) {
+        showNotificationToast(
+          notReady.length
+            ? `⚠️ ${notReady.length} hồ sơ chưa được Lãnh đạo duyệt (chưa ở Mã 9) — không chốt Mã 10 được.`
+            : "✅ Không có hồ sơ Mã 9 nào cần chốt Mã 10."
+        );
+        return;
+      }
+      const warn = notReady.length
+        ? `\n(Bỏ qua ${notReady.length} hồ sơ chưa ở Mã 9.)`
+        : "";
+      if (!confirm(
+        `Chốt Mã 10 (Đã trả kết quả) cho ${ready.length} hồ sơ đã ở Mã 9?${warn}\n` +
+        "Lượt chốt tay được ghi riêng, không tính là thao tác tự ghi nhận và không tự đánh dấu đã thanh toán."
+      )) {
+        return;
+      }
+      runBulkUpdate(ready.map((d) => d.dossierId), 10);
+    };
+  }
+
   modal.querySelectorAll(".etx-filter-chip").forEach((btn) => {
     btn.onclick = () => {
       activeChip = btn.getAttribute("data-chip") || "all";
@@ -781,6 +904,20 @@ function showScoreDetailModal(scoreResult) {
       <button type="button" id="etx-tab-list" style="background:#003366;color:#fff;border:none;padding:6px 14px;border-radius:6px;font-weight:700;font-size:12.5px;cursor:pointer;">📋 Danh sách Hồ sơ của tôi</button>
       <button type="button" id="etx-tab-score" style="background:#e2e8f0;color:#334155;border:none;padding:6px 14px;border-radius:6px;font-weight:700;font-size:12.5px;cursor:pointer;">📊 Chi tiết điểm 766 (${total}/86đ)</button>
     </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;">
+      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:7px 10px;font-size:11.5px;color:#92400e;">
+        <div style="font-weight:700;color:#78350f;">🪪 Kiểm tra thông tin dân cư</div>
+        <div style="margin-top:2px;">Bấm Tra cứu thông tin / VNeID / Danh tính số</div>
+      </div>
+      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:7px 10px;font-size:11.5px;color:#92400e;">
+        <div style="font-weight:700;color:#78350f;">🖍️ Bôi đen mã hồ sơ mới</div>
+        <div style="margin-top:2px;">Quét chọn mã HS để gắn vào danh sách theo dõi</div>
+      </div>
+      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:7px 10px;font-size:11.5px;color:#92400e;">
+        <div style="font-weight:700;color:#78350f;">💳 Thanh toán hồ sơ trực tuyến</div>
+        <div style="margin-top:2px;">Ưu tiên mã QR DVCQG &amp; xuất biên lai (Mã 6)</div>
+      </div>
+    </div>
     <div id="etx-panel-list">${buildDossierListPanelHtml()}</div>
     <div id="etx-panel-score" style="display:none;">${buildScoreDetailModalHtml(total, b)}</div>
   `;
@@ -789,10 +926,15 @@ function showScoreDetailModal(scoreResult) {
     contentHtml,
     [{ text: "Đóng", className: "etx766-btn-secondary", onClick: (c) => c() }]
   );
-  const dialog = modal.querySelector(".etx766-modal");
+  const dialog = modal.querySelector(".etx766-modal-card");
   if (dialog) {
     dialog.style.width = "92vw";
-    dialog.style.maxWidth = "1080px";
+    dialog.style.maxWidth = "1100px";
+  }
+  const bodyEl = modal.querySelector(".etx766-modal-body");
+  if (bodyEl) {
+    bodyEl.style.padding = "16px 20px";
+    bodyEl.style.maxHeight = "78vh";
   }
   attachRecordButtonHandler(modal);
 
@@ -868,7 +1010,10 @@ function showScoreDetailModal(scoreResult) {
           alertMap[a.dossierCode] = a.message || "Cần xử lý gấp";
         }
       });
-      const list = Object.values(map).map((d) => ({
+      // "Hồ sơ của tôi" = hồ sơ đã có thao tác thật; hồ sơ chỉ bôi đen/mở xem (Mã 1) không tính
+      const list = Object.values(map).filter((d) =>
+        d && !d.followOnly && Number(d.currentStatus) >= 2
+      ).map((d) => ({
         ...d,
         _urgentMessage:
           Number(d.currentStatus) >= 9
@@ -890,13 +1035,22 @@ function showScoreDetailModal(scoreResult) {
   }
 }
 
+let hudIdentityState = { isDetail: false, checked: true };
+
 function buildFloatingHudHtml(score) {
+  const idBadge = hudIdentityState.isDetail
+    ? (hudIdentityState.checked
+      ? `<span style="font-size:10.5px;background:#16a34a;color:#fff;padding:2px 7px;` +
+        `border-radius:10px;white-space:nowrap;">✓ Đã tra cứu</span>`
+      : `<span style="font-size:10.5px;background:#d97706;color:#fff;padding:2px 7px;` +
+        `border-radius:10px;white-space:nowrap;" title="Nhắc bấm Tra cứu thông tin / VNeID">⚠️ Chưa tra cứu</span>`)
+    : `<span style="font-size:10.5px;background:#15803d;padding:2px 7px;` +
+      `border-radius:10px;margin-left:4px;">ON</span>`;
   return `
-    <span id="etx-hud-score-click" style="cursor:pointer;" ` +
+    <span id="etx-hud-score-click" style="cursor:pointer;display:flex;align-items:center;gap:5px;" ` +
       `title="Bấm để mở rộng danh sách hồ sơ & chi tiết điểm 766">` +
-      `🛡️ Trợ lý 766: <strong style="color:#38bdf8;">${score}/86 đ</strong> ` +
-      `<span style="font-size:10.5px;background:#15803d;padding:2px 7px;` +
-      `border-radius:10px;margin-left:4px;">ON</span>` +
+      `🛡️ Trợ lý 766: <strong style="color:#38bdf8;">${score}/86 đ</strong>` +
+      `${idBadge}` +
     `</span>
     <button id="etx-hud-guide-btn" type="button" style="` +
       `background:linear-gradient(135deg, #0284c7, #0369a1);color:#fff;` +
@@ -907,6 +1061,22 @@ function buildFloatingHudHtml(score) {
       `💡 Trợ lý 766` +
     `</button>
   `;
+}
+
+let lastHudScoreResult = null;
+
+function updateFloatingHudIdentityBadge(isChecked, isDetailPage) {
+  if (window !== window.top) return;
+  hudIdentityState = {
+    isDetail: Boolean(isDetailPage),
+    checked: Boolean(isChecked),
+  };
+  const host = document.getElementById("etx766-shadow-host");
+  if (!host || !host.shadowRoot) return;
+  const hud = host.shadowRoot.querySelector("#etx766-floating-hud");
+  if (hud) {
+    showFloatingHud(lastHudScoreResult);
+  }
 }
 
 function bindFloatingHudEvents(hud, scoreResult) {
@@ -926,6 +1096,9 @@ function bindFloatingHudEvents(hud, scoreResult) {
 }
 
 function showFloatingHud(scoreResult) {
+  if (window !== window.top) return;
+  if (scoreResult) lastHudScoreResult = scoreResult;
+  const effectiveScore = scoreResult || lastHudScoreResult;
   const root = ensureShadowRoot();
   let hud = root.querySelector("#etx766-floating-hud");
   if (!hud) {
@@ -938,20 +1111,44 @@ function showFloatingHud(scoreResult) {
       "pointer-events:auto;";
     root.appendChild(hud);
   }
-  const score = scoreResult && scoreResult.total > 0
-    ? scoreResult.total.toFixed(2)
+  const score = effectiveScore && effectiveScore.total > 0
+    ? effectiveScore.total.toFixed(2)
     : "86.00";
   setSafeHtml(hud, buildFloatingHudHtml(score));
-  bindFloatingHudEvents(hud, scoreResult);
+  bindFloatingHudEvents(hud, effectiveScore);
 }
 
-let isChecklistCollapsed = false;
+const CHECKLIST_COLLAPSE_KEY = "ETX766_CHECKLIST_COLLAPSED";
+
+function loadChecklistCollapsed() {
+  try {
+    return localStorage.getItem(CHECKLIST_COLLAPSE_KEY) === "1";
+  } catch (e) {
+    return false;
+  }
+}
+
+function saveChecklistCollapsed(collapsed) {
+  try {
+    localStorage.setItem(CHECKLIST_COLLAPSE_KEY, collapsed ? "1" : "0");
+  } catch (e) {
+    // Ignored when localStorage is restricted
+  }
+}
+
+let isChecklistCollapsed = loadChecklistCollapsed();
 
 function buildKpiRowHtml(item) {
   const icon = item.ok ? "✅" : "⬜";
   const color = item.ok ? "#15803d" : "#b45309";
   const bg = item.ok ? "#f0fdf4" : "#fffbeb";
   const border = item.ok ? "#bbf7d0" : "#fde68a";
+  const actionBtn = !item.ok && item.actionId && item.actionLabel
+    ? `<button type="button" id="${item.actionId}" style="` +
+      `margin-top:4px;background:#0284c7;color:#fff;border:none;` +
+      `border-radius:5px;padding:3px 8px;font-size:10.5px;font-weight:700;` +
+      `cursor:pointer;">${item.actionLabel}</button>`
+    : "";
   return `
     <div style="display:flex;align-items:flex-start;gap:6px;padding:5px 7px;` +
       `border-radius:6px;background:${bg};border:1px solid ${border};">
@@ -959,6 +1156,7 @@ function buildKpiRowHtml(item) {
       <div style="flex:1;min-width:0;">
         <div style="font-size:11.5px;font-weight:700;color:#0f172a;">${item.label}</div>
         <div style="font-size:10.5px;color:${color};margin-top:1px;">${item.note}</div>
+        ${actionBtn}
       </div>
     </div>
   `;
@@ -972,7 +1170,42 @@ function hideKpiMiniChecklist() {
   if (box) box.style.display = "none";
 }
 
-function showKpiMiniChecklist(statusObj, dossierCode) {
+function buildHighlightReminderItem(dossierCode, isTracked) {
+  if (dossierCode && isTracked) {
+    return {
+      ok: true,
+      label: "Bôi đen mã hồ sơ mới",
+      note: `Đã theo dõi mã ${dossierCode}`,
+    };
+  }
+  return {
+    ok: false,
+    label: "Bôi đen mã hồ sơ mới",
+    note: dossierCode
+      ? `Bôi đen mã ${dossierCode} để gắn vào danh sách theo dõi`
+      : "Bôi đen mã hồ sơ mới trên trang để tự nhận diện",
+  };
+}
+
+function buildPrioritySuggestBanner(items) {
+  const pending = items.filter((i) => !i.ok).map((i) => i.label);
+  if (pending.length === 0) {
+    return `
+      <div style="background:#f0fdf4;border-bottom:1px solid #bbf7d0;` +
+        `padding:6px 10px;font-size:10.5px;color:#15803d;font-weight:700;">
+        ✅ Đề xuất: Hồ sơ đã đủ bước trọng tâm 766!
+      </div>
+    `;
+  }
+  return `
+    <div style="background:#fffbeb;border-bottom:1px solid #fde68a;` +
+      `padding:6px 10px;font-size:10.5px;color:#92400e;line-height:1.4;">
+      <strong>💡 Đề xuất cần làm:</strong> ${pending.slice(0, 3).join(" · ")}
+    </div>
+  `;
+}
+
+function showKpiMiniChecklist(statusObj, dossierCode, isTracked, onConfirmId) {
   if (window !== window.top || !statusObj) return;
   const root = ensureShadowRoot();
   let box = root.querySelector("#etx766-kpi-checklist");
@@ -980,20 +1213,32 @@ function showKpiMiniChecklist(statusObj, dossierCode) {
     box = document.createElement("div");
     box.id = "etx766-kpi-checklist";
     box.style.cssText =
-      "position:fixed;bottom:72px;right:24px;width:252px;background:#ffffff;" +
+      "position:fixed;bottom:72px;right:24px;width:272px;background:#ffffff;" +
       "border:1px solid #cbd5e1;border-radius:10px;z-index:999998;" +
       "box-shadow:0 8px 22px rgba(15,23,42,0.18);pointer-events:auto;" +
       "font-family:-apple-system,Segoe UI,sans-serif;overflow:hidden;";
     root.appendChild(box);
   }
   box.style.display = "block";
-  const items = [statusObj.identity, statusObj.payment, statusObj.digitization];
+  const highlightItem = buildHighlightReminderItem(dossierCode, isTracked);
+  const identityItem = {
+    ...statusObj.identity,
+    actionId: "etx-btn-confirm-identity",
+    actionLabel: "✓ Xác nhận đã tra cứu",
+  };
+  const items = [
+    highlightItem,
+    identityItem,
+    statusObj.payment,
+    statusObj.digitization,
+  ];
   const passed = items.filter((i) => i.ok).length;
-  const badgeCol = passed === 3 ? "#16a34a" : "#d97706";
+  const badgeCol = passed === items.length ? "#16a34a" : "#d97706";
   const titleText = dossierCode
-    ? `📋 ${dossierCode}`
-    : "📋 3 Chỉ số 766";
+    ? `💡 Đề xuất · ${dossierCode}`
+    : "💡 Đề xuất & Nhắc nhở 766";
   const bodyHtml = isChecklistCollapsed ? "" : `
+    ${buildPrioritySuggestBanner(items)}
     <div style="padding:8px;display:flex;flex-direction:column;gap:5px;">
       ${items.map(buildKpiRowHtml).join("")}
     </div>
@@ -1003,10 +1248,10 @@ function showKpiMiniChecklist(statusObj, dossierCode) {
     <div style="background:#003366;color:#fff;padding:7px 10px;display:flex;` +
       `align-items:center;justify-content:space-between;cursor:pointer;" ` +
       `id="etx-kpi-toggle-hdr">
-      <span style="font-size:11px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:170px;">${titleText}</span>
+      <span style="font-size:11px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px;">${titleText}</span>
       <span style="display:flex;align-items:center;gap:6px;">
         <span style="background:${badgeCol};padding:1px 6px;border-radius:10px;` +
-          `font-size:10.5px;font-weight:700;">${passed}/3</span>
+          `font-size:10.5px;font-weight:700;">${passed}/${items.length}</span>
         <span style="font-size:11px;opacity:0.85;">${toggleLbl}</span>
       </span>
     </div>
@@ -1016,7 +1261,15 @@ function showKpiMiniChecklist(statusObj, dossierCode) {
   if (hdr) {
     hdr.onclick = () => {
       isChecklistCollapsed = !isChecklistCollapsed;
-      showKpiMiniChecklist(statusObj, dossierCode);
+      saveChecklistCollapsed(isChecklistCollapsed);
+      showKpiMiniChecklist(statusObj, dossierCode, isTracked, onConfirmId);
+    };
+  }
+  const confirmBtn = box.querySelector("#etx-btn-confirm-identity");
+  if (confirmBtn && typeof onConfirmId === "function") {
+    confirmBtn.onclick = (e) => {
+      e.stopPropagation();
+      onConfirmId();
     };
   }
 }
@@ -1030,6 +1283,7 @@ if (typeof window !== "undefined") {
     showPreflightRemindModal,
     showTrainingGuideModal,
     showFloatingHud,
+    updateFloatingHudIdentityBadge,
     showKpiMiniChecklist,
     hideKpiMiniChecklist,
     showNotificationToast,

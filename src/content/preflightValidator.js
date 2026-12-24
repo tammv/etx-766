@@ -78,12 +78,46 @@ function wrapProceedWithAck(ruleId, targetEl, proceedFn) {
   };
 }
 
+const IDENTITY_CHECKED_PREFIX = "ETX766_ID_CHECKED::";
+
+function getIdentityStorageKey(dossierCode) {
+  const code = dossierCode ||
+    (window.DossierContext &&
+      typeof window.DossierContext.extractDossierCodeFromPage === "function"
+      ? window.DossierContext.extractDossierCodeFromPage()
+      : "") ||
+    (window.location.pathname + window.location.search);
+  return `${IDENTITY_CHECKED_PREFIX}${code}`;
+}
+
+function isIdentityPersisted(dossierCode) {
+  try {
+    return sessionStorage.getItem(getIdentityStorageKey(dossierCode)) === "1";
+  } catch (e) {
+    return false;
+  }
+}
+
+function markIdentityChecked(dossierCode) {
+  sessionActionFlags.identityChecked = true;
+  try {
+    sessionStorage.setItem(getIdentityStorageKey(dossierCode), "1");
+  } catch (e) {
+    // Ignored when sessionStorage is restricted
+  }
+}
+
 function recordPositiveActionClick(actionText) {
   const lower = (actionText || "").toLowerCase();
   if (lower.includes("danh tính số") || lower.includes("csdlqg") ||
       lower.includes("tra cứu dân cư") || lower.includes("lấy giấy tờ từ kho") ||
-      lower.includes("khai thác csdl") || lower.includes("lấy dữ liệu")) {
-    sessionActionFlags.identityChecked = true;
+      lower.includes("khai thác csdl") || lower.includes("lấy dữ liệu") ||
+      lower.includes("tra cứu thông tin") ||
+      lower.includes("tra cứu giấy tờ vneid") ||
+      lower.includes("tra cứu vneid") ||
+      lower.includes("vneid") ||
+      lower.includes("tra cứu dữ liệu")) {
+    markIdentityChecked();
   }
   if (lower.includes("lưu vào kho") || lower.includes("lưu file vào kết quả")) {
     sessionActionFlags.savedToRepo = true;
@@ -161,9 +195,13 @@ function detectIdentityLookupState() {
     bodyTxt.includes("đã tra cứu csdl");
   const btnIdentity = findButtonByKeywords([
     "kiểm tra danh tính số", "tra cứu csdl", "xác thực danh tính",
+    "tra cứu thông tin", "tra cứu giấy tờ vneid", "tra cứu vneid",
+    "tra cứu dữ liệu khai thác",
   ]);
   const btnKho = findButtonByKeywords(["lấy giấy tờ từ kho", "lấy từ kho"]);
-  const done = sessionActionFlags.identityChecked || hasVerifiedText;
+  const done = sessionActionFlags.identityChecked ||
+    isIdentityPersisted() ||
+    hasVerifiedText;
   return { done, btnIdentity, btnKho };
 }
 
@@ -306,25 +344,29 @@ function getThreeKpiChecklistStatus() {
   const payNote = !payState.hasFeeUi
     ? "Không phát sinh phí"
     : (payState.selectedCash
-      ? "Đang chọn Tiền mặt!"
+      ? "Đang chọn Tiền mặt — đổi sang QR!"
       : (payState.isPaid
         ? "Đã thanh toán online"
-        : (payState.isUnpaid ? "Chưa thanh toán" : "Kiểm tra tab Lệ phí")));
+        : (payState.isUnpaid
+          ? "Chưa thanh toán — tạo lệnh QR (Mã 6)"
+          : "Nhắc kiểm tra tab Lệ phí / Thanh toán QR")));
 
   return {
     identity: {
       ok: idState.done,
-      label: "1. Tra cứu dữ liệu",
-      note: idState.done ? "Đã xác nhận danh tính / Kho" : "Chưa bấm Kiểm tra danh tính số",
+      label: "Kiểm tra thông tin dân cư",
+      note: idState.done
+        ? "Đã tra cứu CSDL dân cư / Kho"
+        : "Nhắc bấm 'Kiểm tra danh tính số' / CSDL dân cư",
     },
     payment: {
       ok: payDone,
-      label: "2. Thanh toán online",
+      label: "Thanh toán hồ sơ (QR)",
       note: payNote,
     },
     digitization: {
       ok: digDone,
-      label: "3. Số hóa hồ sơ",
+      label: "Số hóa hồ sơ",
       note: digNote,
     },
   };
@@ -631,12 +673,33 @@ function buildSoftWarnHint(statusCode, norm, actionName) {
   return "";
 }
 
+function isFileOrUploadTrigger(target, norm) {
+  if (!target) return false;
+  if (target.tagName === "INPUT" && target.type === "file") return true;
+  if (target.querySelector && target.querySelector("input[type='file']")) {
+    return true;
+  }
+  const lbl = target.closest ? target.closest("label") : null;
+  if (lbl) {
+    if (lbl.querySelector("input[type='file']")) return true;
+    const forId = lbl.getAttribute("for");
+    if (forId) {
+      const inp = document.getElementById(forId);
+      if (inp && inp.type === "file") return true;
+    }
+  }
+  return /chọn tệp|chọn file|tập tin|tải tệp|tải lên|tải mẫu|đính kèm|upload|browse|lời chứng|ký số|rebind/i
+    .test(norm || "");
+}
+
 function interceptActionClick(event, actionName, statusCode, resolvedTarget) {
   recordPositiveActionClick(actionName);
   if (isBypassingValidation) return true;
   const norm = actionName.toLowerCase().trim();
   const target = resolvedTarget || event.target;
-  if (isNavTabClick(target, norm)) return true;
+  if (isNavTabClick(target, norm) || isFileOrUploadTrigger(target, norm)) {
+    return true;
+  }
 
   if (currentGuardMode === "soft") {
     // Chế độ nhắc nhẹ: KHÔNG chặn, và tính lời nhắc SAU khi trang xử lý xong cú click
@@ -694,6 +757,7 @@ if (typeof window !== "undefined") {
     detectDigitizationState,
     evaluateCurrentDossierScore,
     resetSessionActionFlags,
+    markIdentityChecked,
     isBypassing: () => isBypassingValidation,
   };
 }

@@ -65,7 +65,8 @@ function isMatchingServicePage(workflows) {
     }
   }
 
-  const isGov = /motcua|dvc|hccd|bkhcn|dichvucong|moj\.gov\.vn/i.test(host);
+  const isGov =
+    /motcua|dvc|hccd|bkhcn|dichvucong|moj\.gov\.vn|moc\.gov\.vn/i.test(host);
   const isDossierRoute =
     /danh-sach|ho-so|tiep-nhan|tra-ket-qua|motcua|application|thu-ly|thu-phi/i
       .test(path);
@@ -166,24 +167,26 @@ function isDossierDetailScreen() {
   return txt.includes("thành phần hồ sơ") || txt.includes("kết quả xử lý") ||
     txt.includes("kiểm tra danh tính số") || txt.includes("thông tin thanh toán") ||
     txt.includes("thông tin hồ sơ chứng thực") ||
-    txt.includes("thông tin chuyển xử lý");
+    txt.includes("thông tin chuyển xử lý") ||
+    txt.includes("thụ lý hồ sơ") ||
+    txt.includes("tập tin đính kèm");
 }
 
+/**
+ * Cán bộ bôi đen mã hồ sơ để "theo dõi": chỉ thêm vào danh sách theo dõi (Mã 1, không tính điểm,
+ * không sinh sự kiện). Hồ sơ chỉ thành "đã tiếp nhận" khi cán bộ bấm Tiếp nhận thật.
+ */
 function claimOpenedDossierOnDetailPage(pageCode) {
   if (!pageCode || claimedDetailSet.has(pageCode)) return;
   claimedDetailSet.add(pageCode);
   const ctx = window.DossierContext
-    ? window.DossierContext.extractDossierContext(currentWorkflows)
+    ? window.DossierContext.extractDossierContext(currentWorkflows, pageCode)
     : {};
-  const bodyTxt = document.body ? (document.body.innerText || "") : "";
-  const pageApproved =
-    /đã xử lý xong|chờ trả kết quả|chờ trả kq|đã ký duyệt|đã phê duyệt|đã ký số/i
-      .test(bodyTxt);
   safeSendRuntimeMessage({
     action: "CLAIM_OPENED_DOSSIER",
     data: {
       dossierId: pageCode,
-      pageApproved,
+      followOnly: true,
       ...ctx,
     },
   });
@@ -196,17 +199,40 @@ function refreshKpiMiniChecklist() {
     if (window.UIOverlay && window.UIOverlay.hideKpiMiniChecklist) {
       window.UIOverlay.hideKpiMiniChecklist();
     }
+    if (window.UIOverlay && window.UIOverlay.updateFloatingHudIdentityBadge) {
+      window.UIOverlay.updateFloatingHudIdentityBadge(true, false);
+    }
     return;
-  }
-  if (pageCode) {
-    claimOpenedDossierOnDetailPage(pageCode);
   }
   if (!window.PreflightValidator || !window.UIOverlay ||
       !window.UIOverlay.showKpiMiniChecklist) {
     return;
   }
   const kpi = window.PreflightValidator.getThreeKpiChecklistStatus();
-  window.UIOverlay.showKpiMiniChecklist(kpi, pageCode);
+  const isTracked = Boolean(pageCode && trackedDossierMap[pageCode]);
+  if (window.UIOverlay.updateFloatingHudIdentityBadge) {
+    window.UIOverlay.updateFloatingHudIdentityBadge(
+      Boolean(kpi.identity && kpi.identity.ok),
+      true
+    );
+  }
+  const onConfirmIdentity = () => {
+    if (window.PreflightValidator.markIdentityChecked) {
+      window.PreflightValidator.markIdentityChecked(pageCode);
+    }
+    if (window.UIOverlay && window.UIOverlay.showNotificationToast) {
+      window.UIOverlay.showNotificationToast(
+        "✅ Đã xác nhận tra cứu thông tin dân cư / VNeID cho hồ sơ này."
+      );
+    }
+    refreshKpiMiniChecklist();
+  };
+  window.UIOverlay.showKpiMiniChecklist(
+    kpi,
+    pageCode,
+    isTracked,
+    onConfirmIdentity
+  );
 }
 
 function scheduleKpiRefresh() {
@@ -254,7 +280,7 @@ function isDossierDataRow(row) {
 
 function tryBindPendingReceive(dossierId, rowText) {
   if (!dossierId || !window.DossierContext) return;
-  if (trackedDossierMap[dossierId]) return;
+  if (isWorkedDossier(trackedDossierMap[dossierId])) return;
   const pending = window.DossierContext.consumePendingReceive();
   if (!pending) return;
   const dueDate = pending.dueDate ||
@@ -277,17 +303,41 @@ function tryBindPendingReceive(dossierId, rowText) {
   }
 }
 
+function isFileOrModalTable(row) {
+  if (!row) return true;
+  if (row.closest(
+    ".modal, .ant-modal, .el-dialog, [role='dialog'], .drawer, .ant-drawer"
+  )) {
+    return true;
+  }
+  const table = row.closest("table");
+  if (!table) return false;
+  if (/grdFile|grdHoSoKemTheo|grdFileBieuMau|grdFileXuLyThem/i
+    .test(table.id || "")) {
+    return true;
+  }
+  if (table.querySelector("input[type='file']")) return true;
+  const hdrTxt = (table.querySelector("thead")?.textContent || "")
+    .toLowerCase();
+  if (/tệp đính kèm|tập tin đính kèm|tập tin|tên tệp|tên file|thành phần hồ sơ|file đính kèm/i
+    .test(hdrTxt)) {
+    return true;
+  }
+  return false;
+}
+
 function processTableRow(row) {
   if (row.dataset.etxProcessed) return;
   if (!isDossierDataRow(row)) return;
   row.dataset.etxProcessed = "true";
+
+  if (isFileOrModalTable(row)) return;
 
   const dossierId = window.DossierExtractor
     ? window.DossierExtractor.extractDossierCodeFromRow(row, currentWorkflows)
     : "";
   if (dossierId) {
     row.dataset.etxDossierId = dossierId;
-    tryBindPendingReceive(dossierId, row.innerText || "");
   }
 
   bindRowHoverAndClick(row);
@@ -298,10 +348,16 @@ function processTableRow(row) {
   checkReadyToReturnInRow(row, rowText, dossierId);
 }
 
+/** Hồ sơ cán bộ đã thao tác thật (không phải chỉ bôi đen để theo dõi / chỉ mở xem). */
+function isWorkedDossier(rec) {
+  return Boolean(rec && !rec.followOnly && Number(rec.currentStatus) >= 2);
+}
+
 function checkReadyToReturnInRow(row, rowText, dossierId) {
   if (!dossierId || syncedCode9Set.has(dossierId)) return;
   const existing = trackedDossierMap[dossierId];
-  if (!existing || existing.currentStatus >= 9) return;
+  // Quét danh sách chỉ CẬP NHẬT hồ sơ cán bộ đã thao tác, không tự nhận hồ sơ mới / hồ sơ đồng nghiệp
+  if (!isWorkedDossier(existing) || existing.currentStatus >= 9) return;
   const statusCell = findCellByHeaderOrLabel(
     row,
     /trạng thái|tình trạng|kết quả/i
@@ -314,6 +370,28 @@ function checkReadyToReturnInRow(row, rowText, dossierId) {
     window.location.pathname + window.location.search
   );
   const isAlreadyReturned = /đã trả kết quả/i.test(checkText);
+  if (isAlreadyReturned && existing.currentStatus < 10) {
+    syncedCode9Set.add(dossierId);
+    safeSendRuntimeMessage(
+      {
+        action: "LOG_EVENT",
+        data: {
+          type: "COMPLETE_SUCCESS",
+          statusCode: 10,
+          source: "auto_list",
+          isOnTime: true,
+          dossierId,
+          note: "Tự động chốt Mã 10 từ danh sách Đã trả kết quả",
+        },
+      },
+      (res) => {
+        if (res && res.scoreResult && window.UIOverlay) {
+          window.UIOverlay.showFloatingHud(res.scoreResult);
+        }
+      }
+    );
+    return;
+  }
   if ((!isCode9Text && !isReturnPage) || isAlreadyReturned) return;
 
   syncedCode9Set.add(dossierId);
@@ -421,7 +499,6 @@ function bindRowHoverAndClick(row) {
       window.DossierExtractor.setLastActiveRow(row);
     }
   };
-  row.addEventListener("mouseenter", track);
   row.addEventListener("click", track);
 }
 
@@ -482,15 +559,19 @@ function extractApprovalTimestampFromPage() {
   return null;
 }
 
-function handleActionSuccess(actionText, dossierId, statusCode) {
+function handleActionSuccess(actionText, dossierId, statusCode, idSource) {
   const lower = actionText.toLowerCase();
-  const ctx = window.DossierContext
-    ? window.DossierContext.extractDossierContext(currentWorkflows)
+  const pageCode = window.DossierContext
+    ? window.DossierContext.extractDossierCodeFromPage()
+    : "";
+  const resolvedId = dossierId || pageCode;
+  // Thao tác hàng loạt trên danh sách: không đọc hạn/phí từ trang (đó là thông tin của hồ sơ khác)
+  const ctx = window.DossierContext && idSource !== "checked"
+    ? window.DossierContext.extractDossierContext(currentWorkflows, resolvedId)
     : {};
-  const resolvedId = dossierId ||
-    (window.DossierContext
-      ? window.DossierContext.extractDossierCodeFromPage()
-      : "");
+  const idMeta = {
+    idSource: idSource || (resolvedId && resolvedId === pageCode ? "page" : ""),
+  };
   const isFeeFree = ctx.hasFee === false ||
     ctx.paymentStatus === "not_applicable";
   const kpiFlags = {
@@ -571,7 +652,7 @@ function handleActionSuccess(actionText, dossierId, statusCode) {
         : null,
     };
   }
-  dispatchLoggedEvent(eventType);
+  dispatchLoggedEvent(eventType ? { ...eventType, ...idMeta } : null);
 }
 
 function dispatchLoggedEvent(eventType) {
@@ -632,10 +713,48 @@ function openProcedureGuide(code) {
 }
 window.openProcedureGuide = openProcedureGuide;
 
-const GENERIC_NON_STATUS_TEXT =
-  /^(thao tác|chọn|select|\.\.\.|hủy|đóng|quay lại|tìm kiếm)$/i;
+const GENERIC_NON_STATUS_TEXT = new RegExp(
+  "^(thao tác|chọn|select|\\.\\.\\.|hủy|hủy bỏ|đóng|quay lại|tìm kiếm|" +
+  "lọc|xóa|xem|tải về|tải xuống|chọn tệp|chọn file|đính kèm|tải lên|" +
+  "lưu|lưu nháp|đồng ý|xác nhận|ok|có|không|tiếp|trước|sau|in)$",
+  "i"
+);
 const GENERIC_CONTAINER_SELECTOR =
   /RadGrid|table|tbody|ant-table|el-table|grid/i;
+
+function isSpecificSelector(selector) {
+  if (!selector || GENERIC_CONTAINER_SELECTOR.test(selector)) return false;
+  if (selector.includes(":has-text") || selector.includes(":contains")) {
+    return false;
+  }
+  return /#[a-zA-Z0-9_-]+|\[(name|id|data-[a-z0-9-]+|aria-label)=/i
+    .test(selector);
+}
+
+function isStepTextMatch(stepText, lower) {
+  if (!stepText || stepText.length < 4 || stepText.length > 45) return false;
+  if (GENERIC_NON_STATUS_TEXT.test(stepText)) return false;
+  return lower.includes(stepText);
+}
+
+function matchWorkflowStep(step, lower, targetEl) {
+  const stText = (step.targetText || "").toLowerCase().trim();
+  const stName = (step.actionName || "").toLowerCase().trim();
+  if (isStepTextMatch(stText, lower) || isStepTextMatch(stName, lower)) {
+    return step.statusCode;
+  }
+  if (!targetEl || !isSpecificSelector(step.selector)) return null;
+  try {
+    if (!targetEl.matches(step.selector)) return null;
+    if (stText && stText.length >= 4 &&
+        !lower.includes(stText) && !stText.includes(lower)) {
+      return null;
+    }
+    return step.statusCode;
+  } catch (e) {
+    return null;
+  }
+}
 
 function matchActionToStatusCode(text, targetEl) {
   const lower = (text || "").toLowerCase().trim();
@@ -643,31 +762,10 @@ function matchActionToStatusCode(text, targetEl) {
     return null;
   }
   for (const wf of Object.values(currentWorkflows)) {
-    if (wf.steps) {
-      for (const step of wf.steps) {
-        const stText = (step.targetText || "").toLowerCase().trim();
-        const stName = (step.actionName || "").toLowerCase().trim();
-        if (stText && !GENERIC_NON_STATUS_TEXT.test(stText) &&
-            stText.length <= 45 && lower.includes(stText)) {
-          return step.statusCode;
-        }
-        if (stName && !GENERIC_NON_STATUS_TEXT.test(stName) &&
-            stName.length <= 45 && lower.includes(stName)) {
-          return step.statusCode;
-        }
-        if (targetEl && step.selector &&
-            !GENERIC_CONTAINER_SELECTOR.test(step.selector) &&
-            !step.selector.includes(":has-text") &&
-            !step.selector.includes(":contains")) {
-          try {
-            if (targetEl.matches(step.selector)) {
-              return step.statusCode;
-            }
-          } catch (e) {
-            // Invalid CSS selector ignored
-          }
-        }
-      }
+    if (!wf || !wf.steps) continue;
+    for (const step of wf.steps) {
+      const matched = matchWorkflowStep(step, lower, targetEl);
+      if (matched) return matched;
     }
   }
   const dict = window.ACTION_MAP_TO_STATUS || {};
@@ -675,6 +773,31 @@ function matchActionToStatusCode(text, targetEl) {
     if (lower.includes(key.toLowerCase())) return code;
   }
   return null;
+}
+
+function isIgnoredFormControl(rawTarget) {
+  if (!rawTarget || rawTarget.nodeType !== 1) return true;
+  if (rawTarget.isContentEditable) return true;
+  const tag = rawTarget.tagName;
+  if (tag === "TEXTAREA" || tag === "SELECT" || tag === "OPTION") return true;
+  if (tag === "INPUT") {
+    const t = (rawTarget.type || "text").toLowerCase();
+    if (t !== "button" && t !== "submit") return true;
+  }
+  const lbl = rawTarget.closest ? rawTarget.closest("label") : null;
+  if (lbl) {
+    const nested = lbl.querySelector(
+      "input:not([type='button']):not([type='submit']), select, textarea"
+    );
+    if (nested) return true;
+    const forId = lbl.getAttribute("for");
+    const linked = forId ? document.getElementById(forId) : null;
+    if (linked && linked.tagName === "INPUT") {
+      const lt = (linked.type || "text").toLowerCase();
+      if (lt !== "button" && lt !== "submit") return true;
+    }
+  }
+  return false;
 }
 
 function findClickedActionElement(raw) {
@@ -685,20 +808,67 @@ function findClickedActionElement(raw) {
   ) || raw;
 }
 
+function extractCheckedTableDossierCodes() {
+  if (!window.DossierExtractor) return [];
+  const boxes = document.querySelectorAll(
+    "table tbody input[type='checkbox']:checked, " +
+    ".ant-table-row input[type='checkbox']:checked"
+  );
+  const ids = new Set();
+  boxes.forEach((box) => {
+    const row = box.closest("tr, .ant-table-row, .el-table__row");
+    if (!row || isFileOrModalTable(row)) return;
+    const code = window.DossierExtractor.extractDossierCodeFromRow(
+      row,
+      currentWorkflows
+    );
+    if (code) ids.add(code);
+  });
+  return Array.from(ids);
+}
+
+/**
+ * Xác định mã hồ sơ của một thao tác và mức tin cậy.
+ * Thứ tự: dòng chứa nút bấm -> ô mã hồ sơ trong hộp thoại -> mã của trang chi tiết đang mở
+ * -> (không tin cậy) dòng vừa rê chuột / chữ trong hộp thoại.
+ * Nếu có mã trang chi tiết mà nguồn khác đoán ra mã KHÁC thì dùng mã trang (chống gán nhầm hồ sơ).
+ */
+function resolveActionDossier(target) {
+  const ex = window.DossierExtractor;
+  const found = ex && ex.extractDossierCodeWithSource
+    ? ex.extractDossierCodeWithSource(target, currentWorkflows)
+    : { code: "", source: "" };
+  const pageCode = window.DossierContext
+    ? window.DossierContext.extractDossierCodeFromPage()
+    : "";
+  const reliable = ex && ex.isReliableDossierSource
+    ? ex.isReliableDossierSource(found.source)
+    : false;
+  if (found.code && reliable) return found;
+  if (pageCode && isDossierDetailScreen()) return { code: pageCode, source: "page" };
+  return found;
+}
+
 function handleInterceptedAction(event, target, text, code) {
   const allowed = window.PreflightValidator.interceptActionClick(
     event, text, code, target
   );
   if (allowed) {
-    // Mã HS lấy ngay lúc click (dòng bảng có thể bị trang xóa sau đó),
-    // phần đọc trang + ghi nhận chạy SAU để cú click của cán bộ không bị trễ.
-    const dossierId = window.DossierExtractor
-      ? window.DossierExtractor.extractDossierCode(target, currentWorkflows)
-      : "";
+    const resolved = resolveActionDossier(target);
+    // Thao tác hàng loạt trên danh sách (tích nhiều dòng rồi bấm 1 nút): áp dụng cho MỌI mã chuyển
+    // trạng thái (trước đây chỉ Mã 4/10 -> "Xuất hóa đơn" hàng loạt làm các hồ sơ kẹt ở Mã 4).
+    const checkedIds = resolved.source === "row" ? [] : extractCheckedTableDossierCodes();
     setTimeout(() => {
       try {
-        handleActionSuccess(text, dossierId, code);
-        const hsLabel = dossierId ? ` [Mã HS: ${dossierId}]` : "";
+        if (checkedIds.length >= 2 || (!resolved.code && checkedIds.length === 1)) {
+          checkedIds.forEach((cid) => handleActionSuccess(text, cid, code, "checked"));
+          window.UIOverlay.showNotificationToast(
+            `🛡️ Trợ lý 766: Đã ghi nhận Mã ${code} cho ${checkedIds.length} hồ sơ đã tích!`
+          );
+          return;
+        }
+        handleActionSuccess(text, resolved.code, code, resolved.source);
+        const hsLabel = resolved.code ? ` [Mã HS: ${resolved.code}]` : "";
         window.UIOverlay.showNotificationToast(
           `🛡️ Trợ lý 766: Nhận diện "${text.slice(0, 18)}"${hsLabel} ➔ Mã ${code}`
         );
@@ -727,6 +897,9 @@ function setupGlobalActionInterception() {
     if (path.some((n) => n.id === "etx766-shadow-host")) return;
 
     const rawTarget = (path && path[0]) || event.target;
+    if (isIgnoredFormControl(rawTarget)) {
+      return;
+    }
     const target = findClickedActionElement(rawTarget);
     const text = (target.innerText || target.textContent ||
       target.getAttribute("title") || target.getAttribute("aria-label") || "")
@@ -828,9 +1001,19 @@ function setupSelectionLearningListener() {
       }
       return;
     }
+    claimOpenedDossierOnDetailPage(detected.code);
+    trackedDossierMap[detected.code] = {
+      dossierId: detected.code,
+      currentStatus: 1,
+      followOnly: true,
+      digitizedCount: 0,
+      paymentStatus: "unpaid",
+    };
+    scheduleKpiRefresh();
     if (window.UIOverlay) {
       window.UIOverlay.showNotificationToast(
-        `🔎 Mã hồ sơ ${detected.code} chưa có trong danh sách theo dõi của bạn.`
+        `✅ Đã thêm ${detected.code} vào danh sách theo dõi. ` +
+        "Trạng thái sẽ cập nhật khi bạn bấm Tiếp nhận / Chuyển xử lý."
       );
     }
   });

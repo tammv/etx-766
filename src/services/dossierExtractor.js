@@ -1,7 +1,9 @@
 // Dossier Extractor Service - Extracts Dossier IDs via selection and context
 
+// Mã hồ sơ: ...H17.107-YYMMDD-NNNNNN. Phần số thứ tự bắt buộc 6–8 chữ số và không được dính thêm
+// chữ số phía sau: bôi đen thiếu 1 số (vd "-15001") không còn tạo ra hồ sơ ảo.
 const DOSSIER_REGEX = new RegExp(
-  "\\b((?:[0-9]{3}\\.[0-9]{2}\\.[0-9]{2}\\.)?[A-Z][0-9]{2}(?:\\.[0-9A-Z]{2,4})?-[0-9]{6}-[0-9]{3,8})\\b",
+  "\\b((?:[0-9]{3}\\.[0-9]{2}\\.[0-9]{2}\\.)?[A-Z][0-9]{2}(?:\\.[0-9A-Z]{2,4})?-[0-9]{6}-[0-9]{6,8})(?![0-9])",
   "i"
 );
 const GARBAGE_PATTERN = /[|@<>]|^(select|appbtp|default|button|null|undefined)$/i;
@@ -90,24 +92,6 @@ function extractFromRowCells(row) {
   return "";
 }
 
-function extractFromModalContext(element) {
-  const modal = element.closest(".ant-modal, .modal, [role='dialog'], .drawer");
-  if (!modal) return "";
-  const inputEl = modal.querySelector(
-    "input[name*='maHoSo'], input[name*='dossier'], input[id*='maHoSo']"
-  );
-  if (inputEl && inputEl.value) {
-    const fromInput = cleanDossierText(inputEl.value);
-    if (fromInput) return fromInput;
-  }
-  const codeSpan = modal.querySelector(".dossier-code, [class*='ma-ho-so']");
-  if (codeSpan) {
-    const fromSpan = cleanDossierText(codeSpan.innerText);
-    if (fromSpan) return fromSpan;
-  }
-  return cleanDossierText(modal.innerText);
-}
-
 function extractDossierCodeFromRow(row, workflows) {
   if (!row) return "";
   const fromCfg = extractFromRowByConfig(row, workflows);
@@ -135,21 +119,66 @@ function clearLastActiveDossier() {
 }
 
 function extractDossierCode(element, workflows) {
-  if (!element) return getLastActiveDossier();
+  return extractDossierCodeWithSource(element, workflows).code;
+}
+
+/**
+ * Mã hồ sơ của thao tác + nguồn xác định:
+ *  - "row": phần tử được bấm nằm trong đúng dòng hồ sơ (tin cậy);
+ *  - "modal_field": ô/nhãn mã hồ sơ trong hộp thoại (tin cậy);
+ *  - "dropdown_last" / "last_active" / "modal_text": đoán từ dòng vừa rê chuột hoặc chữ trong hộp thoại
+ *    (KHÔNG tin cậy: dễ gán nhầm sang hồ sơ khác).
+ */
+function extractDossierCodeWithSource(element, workflows) {
+  if (!element) {
+    const last = getLastActiveDossier();
+    return { code: last, source: last ? "last_active" : "" };
+  }
   const row = element.closest("tr, .ant-table-row, .el-table__row");
   if (row) {
-    setLastActiveRow(row);
-    return extractDossierCodeFromRow(row, workflows);
+    const fromRow = extractDossierCodeFromRow(row, workflows);
+    if (fromRow) {
+      setLastActiveRow(row);
+      return { code: fromRow, source: "row" };
+    }
   }
   const isDropdown = element.closest(
     ".ant-dropdown, .el-dropdown-menu, [role='menu'], .dropdown-menu"
   );
   if (isDropdown) {
     const fromLast = getLastActiveDossier();
-    if (fromLast) return fromLast;
+    if (fromLast) return { code: fromLast, source: "dropdown_last" };
   }
-  const fromModal = extractFromModalContext(element);
-  return fromModal || getLastActiveDossier();
+  const modal = element.closest(".ant-modal, .modal, [role='dialog'], .drawer");
+  if (modal) {
+    const field = extractFromModalField(modal);
+    if (field) return { code: field, source: "modal_field" };
+    const text = cleanDossierText(modal.innerText);
+    if (text) return { code: text, source: "modal_text" };
+  }
+  const last = getLastActiveDossier();
+  return { code: last, source: last ? "last_active" : "" };
+}
+
+function extractFromModalField(modal) {
+  const inputEl = modal.querySelector(
+    "input[name*='maHoSo'], input[name*='dossier'], input[id*='maHoSo']"
+  );
+  if (inputEl && inputEl.value) {
+    const fromInput = cleanDossierText(inputEl.value);
+    if (fromInput) return fromInput;
+  }
+  const codeSpan = modal.querySelector(".dossier-code, [class*='ma-ho-so']");
+  if (codeSpan) {
+    const fromSpan = cleanDossierText(codeSpan.innerText);
+    if (fromSpan) return fromSpan;
+  }
+  return "";
+}
+
+/** Nguồn mã hồ sơ đủ tin cậy để ghi nhận thao tác cho hồ sơ chưa từng theo dõi. */
+function isReliableDossierSource(source) {
+  return ["row", "modal_field", "page", "checked"].includes(source);
 }
 
 function saveLearnedColIndex(colIndex) {
@@ -225,6 +254,8 @@ if (typeof window !== "undefined") {
   window.DossierExtractor = {
     cleanDossierText,
     extractDossierCode,
+    extractDossierCodeWithSource,
+    isReliableDossierSource,
     extractDossierCodeFromRow,
     detectDossierFromSelection,
     setLastActiveRow,

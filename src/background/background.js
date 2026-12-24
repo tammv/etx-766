@@ -334,14 +334,24 @@ async function handleDeleteWorkflow(code, sendResponse) {
   sendResponse({ success: true, remaining: Object.keys(current).length });
 }
 
+/** Hồ sơ đã thật sự qua bước thu phí (Mã 6). Mã 10 KHÔNG còn tự coi là đã thanh toán. */
 function hasRecordPassedCode6(d) {
   if (!d) return false;
   const st = Number(d.currentStatus) || 0;
-  const isFeeFree = d.hasFee === false || d.paymentStatus === "not_applicable";
   if (st === 6) return true;
-  if (st === 10 && !isFeeFree) return true;
   if (d.transitions && d.transitions[6]) return true;
   return (d.timeline || []).some((s) => Number(s.toStatus) === 6);
+}
+
+/** Có thao tác thật (không tính mốc tự bù / mốc chỉ theo dõi) vào ngày dayKey (giờ VN). */
+function hasRealActionOnDay(rec, dayKey) {
+  return (rec.timeline || []).some((s) =>
+    s && s.timestamp &&
+    s.source !== "auto_inferred" &&
+    !String(s.eventId || "").startsWith("open_") &&
+    Number(s.toStatus) >= 2 &&
+    toVnDateKey(s.timestamp) === dayKey
+  );
 }
 
 function recalculateStatsFromDossiers(dossierStates, existingStats) {
@@ -351,7 +361,17 @@ function recalculateStatsFromDossiers(dossierStates, existingStats) {
     .map(([, rec]) => rec);
   if (validList.length === 0) return base;
 
-  const { dossiers } = evaluateAllDossierSla(dossierStates || {});
+  // Điểm "hôm nay": chỉ hồ sơ có thao tác thật trong ngày (giờ VN); bỏ hồ sơ chỉ theo dõi (bôi đen/mở xem)
+  // và hồ sơ của ngày cũ (trước đây cộng dồn toàn bộ hồ sơ đã lưu trên máy).
+  const todayKey = toVnDateKey(Date.now());
+  const todayStates = {};
+  for (const [id, rec] of Object.entries(dossierStates || {})) {
+    if (!isValidStoredDossierId(id) || !rec || rec.followOnly) continue;
+    if (Number(rec.currentStatus) < 2) continue;
+    if (!hasRealActionOnDay(rec, todayKey)) continue;
+    todayStates[id] = rec;
+  }
+  const { dossiers } = evaluateAllDossierSla(todayStates);
   let totalReceived = 0;
   let digitizedReceived = 0;
   let onlineDossiers = 0;
@@ -450,6 +470,13 @@ function canApplyTransition(record, statusCode, source, forceOverride) {
       reason: `Hồ sơ đã khóa ở trạng thái kết thúc (Mã ${record.currentStatus}).`,
     };
   }
+  const cur = Number(record.currentStatus) || 1;
+  if (statusCode < cur && source !== "manual_officer") {
+    return {
+      allowed: false,
+      reason: `Không tự động lùi trạng thái (đang Mã ${cur} ➔ Mã ${statusCode}).`,
+    };
+  }
   const existing = record.transitions[statusCode];
   if (!existing) {
     return { allowed: true, isUpgradeOnly: false };
@@ -501,9 +528,35 @@ function recordStatusOnDossier(dossierStates, payload) {
   if (!check.allowed) {
     return { applied: false, ...check, record, events: [] };
   }
+  // Cùng mã trạng thái đã ghi nhận (vd gắn mã sau "Lưu & in phiếu hẹn" rồi bấm thêm nút Tiếp nhận):
+  // chỉ cập nhật thông tin hồ sơ + nguồn ghi nhận, KHÔNG sinh thêm lượt "2→2".
+  if (check.isUpgradeOnly && statusCode === Number(record.currentStatus)) {
+    syncDossierMetadata(record, payload, statusCode, nowIso);
+    record.transitions[statusCode] = {
+      ...record.transitions[statusCode],
+      source,
+    };
+    dossierStates[id] = record;
+    return { applied: true, isUpgradeOnly: true, record, events: [] };
+  }
   const prevStatus = record.currentStatus;
   const createdEvents = [];
   let inferredCode9 = false;
+  // Hồ sơ chỉ "theo dõi" (bôi đen) nay có thao tác thật -> thành hồ sơ đã xử lý
+  if (record.followOnly && statusCode >= 2) delete record.followOnly;
+  // Cập nhật thông tin hồ sơ TRƯỚC, để mốc Mã 9 tự bù mang đúng trạng thái thanh toán / số hóa
+  syncDossierMetadata(record, payload, statusCode, nowIso);
+  if (statusCode === 6) {
+    // Đã qua bước thu phí (xuất hóa đơn/biên lai hoặc tạo QR) mới coi là có thanh toán
+    record.hasFee = true;
+    if (record.paymentStatus !== "paid") {
+      record.paymentStatus = payload.paymentStatus === "paid" ? "paid" : "qr_pending";
+    }
+  }
+  // Không tự đặt "đã thanh toán" chỉ vì hồ sơ lên Mã 10: thanh toán phải đọc được thật hoặc qua Mã 6
+  if (statusCode >= 2 && (record.digitizedCount || 0) === 0) {
+    record.digitizedCount = 1;
+  }
   if (statusCode === 10 && !record.transitions[9] && !payload.forceOverride) {
     const t9 = payload.inferredApprovalTime || nowIso;
     record.transitions[9] = {
@@ -514,6 +567,14 @@ function recordStatusOnDossier(dossierStates, payload) {
     const evt9 = createDossierEvent({
       ...payload,
       dossierCode: id,
+      procedureCode: record.procedureCode || payload.procedureCode || "",
+      hasFee: record.hasFee,
+      paymentStatus: record.paymentStatus || "unpaid",
+      digitizedCount: record.digitizedCount || 0,
+      csdlChecked: Boolean(record.csdlChecked),
+      hasSignedResult: Boolean(record.hasSignedResult),
+      savedToRepo: Boolean(record.savedToRepo),
+      dueDate: record.dueDate || null,
       fromStatus: prevStatus,
       toStatus: 9,
       actionLabel: "Đã xử lý xong (Tự bù mốc Mã 9)",
@@ -529,19 +590,8 @@ function recordStatusOnDossier(dossierStates, payload) {
     timestamp: payload.timestamp || nowIso,
     note: payload.note || "",
   };
-  syncDossierMetadata(record, payload, statusCode, nowIso);
-  if (
-    statusCode === 6 ||
-    (record.transitions && record.transitions[6]) ||
-    (statusCode === 10 &&
-      record.hasFee !== false &&
-      record.paymentStatus !== "not_applicable")
-  ) {
-    record.hasFee = true;
-    record.paymentStatus = "paid";
-  }
-  if (statusCode >= 2 && (record.digitizedCount || 0) === 0) {
-    record.digitizedCount = 1;
+  if (payload.csdlChecked || (payload.kpiFlags && payload.kpiFlags.csdlChecked)) {
+    record.csdlChecked = true;
   }
   record.currentStatus = statusCode;
   if (TERMINAL_STATUS_CODES.has(statusCode)) {
@@ -556,6 +606,8 @@ function recordStatusOnDossier(dossierStates, payload) {
     hasFee: record.hasFee,
     paymentStatus: record.paymentStatus || payload.paymentStatus || "unpaid",
     digitizedCount: record.digitizedCount || 0,
+    dueDate: record.dueDate || null,
+    csdlChecked: Boolean(record.csdlChecked),
     fromStatus: inferredCode9 ? 9 : prevStatus,
     toStatus: statusCode,
     actionLabel: payload.actionLabel || `Chuyển Mã ${statusCode}`,
@@ -646,23 +698,25 @@ async function enqueueCreatedEvents(events, options) {
   }
 }
 
-function findRecentMatchingDossierId(dossierStates, procedureCode) {
-  const proc = String(procedureCode || "").trim();
-  const maxAgeMs = 15 * 60 * 1000;
-  const now = Date.now();
-  let bestId = "";
-  let bestTs = 0;
-  for (const [id, rec] of Object.entries(dossierStates || {})) {
-    if (!isValidStoredDossierId(id) || !rec) continue;
-    if (proc && rec.procedureCode && rec.procedureCode !== proc) continue;
-    const ts = new Date(rec.updatedAt || rec.statusEnteredAt || 0).getTime();
-    if (!ts || now - ts > maxAgeMs) continue;
-    if (ts > bestTs) {
-      bestTs = ts;
-      bestId = id;
-    }
-  }
-  return bestId;
+// Chống gán nhầm hồ sơ: trong khoảng này sau một thao tác tự ghi nhận của hồ sơ A, thao tác của
+// hồ sơ B CHƯA TỪNG được thao tác mà mã lấy từ nguồn không chắc chắn thì không ghi.
+const CROSS_DOSSIER_GUARD_MS = 10 * 1000;
+const STORAGE_LAST_AUTO_ACTION = "ETX_766_LAST_AUTO_ACTION";
+
+/**
+ * Có nên bỏ thao tác này vì nghi gán nhầm hồ sơ không.
+ * - Thao tác trên dòng có mã / trang chi tiết đúng mã / hồ sơ được tích chọn: luôn tin.
+ * - Hồ sơ đã có thao tác thật trước đó: tin (đang xử lý tiếp).
+ * - Còn lại (hồ sơ mới, mã đoán từ dòng vừa rê chuột / chữ trong hộp thoại): bỏ nếu vừa có thao tác
+ *   của hồ sơ khác trong CROSS_DOSSIER_GUARD_MS.
+ */
+function isSuspectCrossDossier(eventData, dossierId, record, lastAuto, nowMs) {
+  if (!eventData || eventData.source === "manual_officer") return false;
+  const src = eventData.idSource || "";
+  if (["row", "page", "checked", "modal_field"].includes(src)) return false;
+  if (record && !record.followOnly && Number(record.currentStatus) >= 2) return false;
+  if (!lastAuto || !lastAuto.dossierId || lastAuto.dossierId === dossierId) return false;
+  return nowMs - (Number(lastAuto.at) || 0) <= CROSS_DOSSIER_GUARD_MS;
 }
 
 async function handleLogEvent(eventData, sendResponse) {
@@ -670,6 +724,7 @@ async function handleLogEvent(eventData, sendResponse) {
     STORAGE_STATS,
     STORAGE_DOSSIER_STATES,
     STORAGE_OFFICER_INFO,
+    STORAGE_LAST_AUTO_ACTION,
   ]);
   const stats = data[STORAGE_STATS] || getInitialStats();
   const dossierStates = data[STORAGE_DOSSIER_STATES] || {};
@@ -680,20 +735,24 @@ async function handleLogEvent(eventData, sendResponse) {
   if (!isValidStoredDossierId(effectiveDossierId)) {
     effectiveDossierId = "";
   }
+  // Không còn tự gán cho "hồ sơ vừa cập nhật trong 90 giây": không có mã hồ sơ thật thì bỏ qua.
+  const skip = (reason) => sendResponse({
+    success: true,
+    applied: false,
+    reason,
+    stats,
+    scoreResult: computeScoreBreakdown(recalculateStatsFromDossiers(dossierStates, stats)),
+  });
   if (!effectiveDossierId && statusCode > 0) {
-    effectiveDossierId = findRecentMatchingDossierId(
-      dossierStates,
-      eventData.procedureCode
-    );
+    skip("Bỏ qua vì không tìm thấy mã hồ sơ thật");
+    return;
   }
-  if (!effectiveDossierId && statusCode > 0) {
-    sendResponse({
-      success: true,
-      applied: false,
-      reason: "Bỏ qua vì không tìm thấy mã hồ sơ thật",
-      stats,
-      scoreResult: computeScoreBreakdown(stats),
-    });
+  const nowMs = Date.now();
+  if (statusCode > 0 && isSuspectCrossDossier(
+    eventData, effectiveDossierId, dossierStates[effectiveDossierId],
+    data[STORAGE_LAST_AUTO_ACTION], nowMs
+  )) {
+    skip(`Bỏ qua: nghi gán nhầm sang hồ sơ ${effectiveDossierId} (vừa thao tác hồ sơ khác)`);
     return;
   }
   let stateRes = { applied: true, isUpgradeOnly: false, record: null, events: [] };
@@ -722,10 +781,14 @@ async function handleLogEvent(eventData, sendResponse) {
     ...evt,
     scoreSnapshot: scoreResult,
   }));
-  await chrome.storage.local.set({
+  const toSave = {
     [STORAGE_STATS]: syncedStats,
     [STORAGE_DOSSIER_STATES]: dossierStates,
-  });
+  };
+  if (stateRes.applied && effectiveDossierId && source !== "manual_officer") {
+    toSave[STORAGE_LAST_AUTO_ACTION] = { dossierId: effectiveDossierId, at: nowMs };
+  }
+  await chrome.storage.local.set(toSave);
   await enqueueCreatedEvents(enrichedEvents);
   sendResponse({
     success: true,
@@ -808,6 +871,69 @@ async function handleManualUpdateStatus(payload, sendResponse) {
   });
 }
 
+async function handleBulkUpdateStatus(payload, sendResponse) {
+  const rawIds = Array.isArray(payload && payload.dossierIds)
+    ? payload.dossierIds
+    : [];
+  const ids = Array.from(
+    new Set(rawIds.map((x) => String(x || "").trim()).filter(Boolean))
+  );
+  const statusCode = Number(payload && payload.statusCode);
+  const note = (payload && payload.note || "").trim() ||
+    "Cán bộ cập nhật trạng thái hàng loạt";
+  if (ids.length === 0 || !Number.isInteger(statusCode) ||
+      statusCode < 1 || statusCode > 10) {
+    sendResponse({
+      success: false,
+      message: "Chưa chọn hồ sơ hoặc mã trạng thái không hợp lệ.",
+    });
+    return;
+  }
+  const data = await chrome.storage.local.get([
+    STORAGE_STATS,
+    STORAGE_DOSSIER_STATES,
+    STORAGE_OFFICER_INFO,
+  ]);
+  const stats = data[STORAGE_STATS] || getInitialStats();
+  const dossierStates = data[STORAGE_DOSSIER_STATES] || {};
+  const officerInfo = data[STORAGE_OFFICER_INFO] || {};
+  const allEvents = [];
+  let updatedCount = 0;
+
+  for (const id of ids) {
+    const res = recordStatusOnDossier(dossierStates, {
+      dossierId: id,
+      statusCode,
+      officerId: officerInfo.name || "can-bo-mot-cua",
+      unitId: officerInfo.ward || "UBND phường Ngũ Hành Sơn",
+      actionLabel: `Cán bộ cập nhật hàng loạt Mã ${statusCode}`,
+      source: "manual_officer",
+      note,
+      forceOverride: true,
+    });
+    if (res.applied) {
+      updatedCount += 1;
+      if (Array.isArray(res.events)) allEvents.push(...res.events);
+    }
+  }
+  const syncedStats = recalculateStatsFromDossiers(dossierStates, stats);
+  await chrome.storage.local.set({
+    [STORAGE_STATS]: syncedStats,
+    [STORAGE_DOSSIER_STATES]: dossierStates,
+  });
+  if (allEvents.length > 0) {
+    await enqueueCreatedEvents(allEvents, { immediate: true });
+  }
+  const scoreResult = computeScoreBreakdown(syncedStats);
+  sendResponse({
+    success: true,
+    updatedCount,
+    message: `Đã cập nhật ${updatedCount} hồ sơ ➔ Mã ${statusCode}.`,
+    stats: syncedStats,
+    scoreResult,
+  });
+}
+
 const GARBAGE_DOSSIER_ID_RE =
   /[|@<>]|^(auto-|select|appbtp|default|button|null|undefined)/i;
 
@@ -822,29 +948,41 @@ async function handleGetDossierStates(sendResponse) {
     STORAGE_DOSSIER_STATES,
     STORAGE_EVENT_QUEUE,
     STORAGE_LAST_SYNC_AT,
+    STORAGE_QUEUE_DROPPED,
+    STORAGE_DEVICE_AUTH,
   ]);
   const raw = data[STORAGE_DOSSIER_STATES] || {};
-  const cleaned = {};
+  const queue = Array.isArray(data[STORAGE_EVENT_QUEUE])
+    ? data[STORAGE_EVENT_QUEUE]
+    : [];
+  const valid = {};
   let removedAny = false;
   for (const [id, rec] of Object.entries(raw)) {
     if (isValidStoredDossierId(id)) {
-      cleaned[id] = rec;
+      valid[id] = rec;
     } else {
       removedAny = true;
     }
   }
-  if (removedAny) {
+  const pruned = pruneOldDossierStates(valid, queue, Date.now());
+  const cleaned = pruned.states;
+  if (removedAny || pruned.removed > 0) {
     await chrome.storage.local.set({ [STORAGE_DOSSIER_STATES]: cleaned });
   }
-  const queue = Array.isArray(data[STORAGE_EVENT_QUEUE])
-    ? data[STORAGE_EVENT_QUEUE]
-    : [];
   const { dossiers, slaAlerts } = evaluateAllDossierSla(cleaned);
+  const auth = data[STORAGE_DEVICE_AUTH] || {};
   sendResponse({
     success: true,
     dossierStates: dossiers,
-    slaAlerts,
+    // Cảnh báo "Cần xử lý gấp" chỉ cho hồ sơ đã thao tác thật (không tính hồ sơ chỉ theo dõi)
+    slaAlerts: slaAlerts.filter((a) => {
+      const rec = cleaned[a.dossierCode];
+      return rec && !rec.followOnly && Number(rec.currentStatus) >= 2;
+    }),
     queueCount: queue.length,
+    queueWarn: queue.length >= QUEUE_WARN_SIZE,
+    queueDropped: Number(data[STORAGE_QUEUE_DROPPED]) || 0,
+    deviceLinked: Boolean(auth.deviceKey && !auth.revoked),
     lastSyncAt: data[STORAGE_LAST_SYNC_AT] || "",
   });
 }
@@ -1010,13 +1148,16 @@ async function handleClaimOpenedDossier(payload, sendResponse) {
   const existing = states[id];
 
   if (!existing) {
-    const initStatus = payload.pageApproved ? 9 : 2;
+    // Mở xem / bôi đen mã hồ sơ CHƯA phải là tiếp nhận: chỉ thêm vào danh sách theo dõi ở Mã 1,
+    // không tính điểm, không gửi sự kiện. Hồ sơ lên Mã 2 khi cán bộ bấm Tiếp nhận thật
+    // (trước đây tạo luôn Mã 2 -> lần Tiếp nhận thật bị ghi thành "2→2" và hồ sơ chỉ mở xem cũng tính).
     states[id] = {
       dossierId: id,
+      followOnly: true,
       procedureCode: payload.procedureCode || "",
       softwareId: payload.softwareId || "btp-hotich",
       workingDayLimit: Number(payload.workingDayLimit) || 1,
-      currentStatus: initStatus,
+      currentStatus: 1,
       currentAssignee: payload.assignee || officerInfo.name || "",
       statusEnteredAt: nowIso,
       dueDate: payload.dueDate || null,
@@ -1026,7 +1167,7 @@ async function handleClaimOpenedDossier(payload, sendResponse) {
         payload.hasFee === false
           ? "not_applicable"
           : (payload.paymentStatus || "unpaid"),
-      digitizedCount: Math.max(Number(payload.digitizedCount) || 0, initStatus >= 2 ? 1 : 0),
+      digitizedCount: Number(payload.digitizedCount) || 0,
       hasSignedResult: Boolean(payload.hasSignedResult),
       savedToRepo: Boolean(payload.savedToRepo),
       supplementCount: 0,
@@ -1037,14 +1178,12 @@ async function handleClaimOpenedDossier(payload, sendResponse) {
         {
           eventId: `open_${Date.now()}`,
           fromStatus: 1,
-          toStatus: initStatus,
-          actionLabel: payload.pageApproved
-            ? "Mở chi tiết hồ sơ (Đã duyệt / Chờ trả KQ)"
-            : "Cán bộ mở chi tiết hồ sơ",
+          toStatus: 1,
+          actionLabel: "Cán bộ thêm hồ sơ vào danh sách theo dõi",
           officerId: officerInfo.name || "can-bo-mot-cua",
           assignee: payload.assignee || "",
           source: "auto_list",
-          note: "Tự động ghi nhận hồ sơ thuộc cán bộ đang mở",
+          note: "Chỉ theo dõi, chưa tính là tiếp nhận",
           timestamp: nowIso,
         },
       ],
@@ -1052,7 +1191,8 @@ async function handleClaimOpenedDossier(payload, sendResponse) {
     };
   } else {
     syncDossierMetadata(existing, payload, existing.currentStatus, nowIso);
-    if (payload.pageApproved && existing.currentStatus < 9) {
+    if (payload.pageApproved && !existing.followOnly &&
+        existing.currentStatus >= 2 && existing.currentStatus < 9) {
       const res = recordStatusOnDossier(states, {
         ...payload,
         dossierId: id,
@@ -1134,6 +1274,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (message.action === "MANUAL_UPDATE_DOSSIER_STATUS") {
     handleManualUpdateStatus(message.data, sendResponse);
+    return true;
+  }
+  if (message.action === "BULK_UPDATE_DOSSIER_STATUS") {
+    handleBulkUpdateStatus(message.data, sendResponse);
     return true;
   }
   if (message.action === "GET_DOSSIER_STATES") {

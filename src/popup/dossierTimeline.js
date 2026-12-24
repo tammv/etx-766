@@ -121,7 +121,10 @@ function renderDossierTimelineCards(dossierStates) {
 }
 
 function updateDossierSummaryCounters(dossierStates, slaAlerts) {
-  const items = Object.values(dossierStates || {});
+  // Chỉ đếm hồ sơ đã có thao tác thật (bỏ hồ sơ chỉ bôi đen / mở xem để theo dõi)
+  const items = Object.values(dossierStates || {}).filter((d) =>
+    d && !d.followOnly && Number(d.currentStatus) >= 2
+  );
   const urgentIds = new Set(
     (slaAlerts || []).map((a) => a.dossierCode).filter(Boolean)
   );
@@ -156,9 +159,18 @@ function refreshDossierTimelinePanel() {
     const badge = document.getElementById("lbl-event-queue-count");
     if (badge) {
       const cnt = res.queueCount || 0;
-      badge.innerText = cnt === 0 ? "Đã gửi đủ ✓" : `Chờ gửi: ${cnt} bước`;
-      badge.style.background = cnt === 0 ? "#dcfce7" : "#fef3c7";
-      badge.style.color = cnt === 0 ? "#166534" : "#92400e";
+      const dropped = res.queueDropped || 0;
+      const danger = dropped > 0 || res.queueWarn;
+      let label = cnt === 0 ? "Đã gửi đủ ✓" : `Chờ gửi: ${cnt} bước`;
+      if (res.queueWarn && !res.deviceLinked) label += " · Chưa kết nối máy!";
+      if (dropped > 0) label += ` · Đã mất ${dropped} bước`;
+      badge.innerText = label;
+      badge.title = danger
+        ? "Máy chưa gửi được dữ liệu về phường. Nhập mã kết nối do Lãnh đạo cấp rồi bấm Đồng bộ, " +
+          "hoặc xuất dữ liệu ngày gửi Lãnh đạo."
+        : "";
+      badge.style.background = cnt === 0 ? "#dcfce7" : (danger ? "#fee2e2" : "#fef3c7");
+      badge.style.color = cnt === 0 ? "#166534" : (danger ? "#b91c1c" : "#92400e");
     }
     const schedEl = document.getElementById("lbl-sync-schedule-info");
     if (schedEl) {

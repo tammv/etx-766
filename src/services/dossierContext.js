@@ -18,6 +18,15 @@ function extractProcedureCode(pageText, currentWorkflows) {
   const codeMatch = (pageText || "").match(/\b([1-3]\.\d{6})\b/);
   if (codeMatch) return codeMatch[1];
   const lower = (pageText || "").toLowerCase();
+  if (lower.includes("chứng thực chữ ký người dịch") ||
+      lower.includes("chữ ký người dịch") ||
+      lower.includes("cộng tác viên dịch thuật")) {
+    return "2.000992";
+  }
+  if (lower.includes("chứng thực chữ ký") ||
+      lower.includes("chứng thực điểm chỉ")) {
+    return "2.000884";
+  }
   if (lower.includes("chứng thực bản sao") ||
       lower.includes("thông tin hồ sơ chứng thực")) {
     return "2.000815";
@@ -31,16 +40,74 @@ function extractProcedureCode(pageText, currentWorkflows) {
   return "";
 }
 
-function extractDueDate(pageText) {
-  const lines = (pageText || "").split(/\r?\n/);
-  const labelRe = /ngày hẹn trả|hạn trả|ngày trả kết quả|hạn giải quyết/i;
-  for (let i = 0; i < lines.length; i++) {
-    if (!labelRe.test(lines[i])) continue;
-    const chunk = `${lines[i]} ${lines[i + 1] || ""}`;
-    const parsed = parseVnDateToIso(chunk);
-    if (parsed) return parsed;
+// Vùng chi tiết hồ sơ: ưu tiên hộp thoại đang mở, rồi khung nội dung chính. Không đọc toàn trang
+// (toàn trang còn có danh sách hồ sơ khác, menu, bộ lọc -> lấy nhầm hạn/phí/mã TTHC của hồ sơ khác).
+const DETAIL_SCOPE_SELECTORS = [
+  ".ant-modal-wrap:not([style*='display: none']) .ant-modal-content",
+  ".el-dialog__wrapper:not([style*='display: none']) .el-dialog",
+  "[role='dialog']",
+  ".modal.show .modal-content",
+  ".ant-drawer-open .ant-drawer-content",
+];
+
+function isVisibleEl(el) {
+  if (!el) return false;
+  const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+  return !rect || rect.width > 0 || rect.height > 0;
+}
+
+/** Phần tử bao vùng chi tiết hồ sơ đang mở (hoặc null nếu không xác định được). */
+function findDossierDetailScope() {
+  for (const sel of DETAIL_SCOPE_SELECTORS) {
+    const list = Array.from(document.querySelectorAll(sel)).filter(isVisibleEl);
+    // Hộp thoại mở sau cùng nằm trên cùng
+    if (list.length) return list[list.length - 1];
   }
   return null;
+}
+
+/** Chữ của vùng chi tiết hồ sơ; không có vùng riêng thì dùng toàn trang (trang chi tiết độc lập). */
+function getDetailScopeText() {
+  const scope = findDossierDetailScope();
+  if (scope) return scope.innerText || "";
+  return document.body ? (document.body.innerText || "") : "";
+}
+
+/**
+ * Hạn trả: chỉ nhận ngày đi liền sau nhãn hạn (cùng dòng hoặc dòng kế), bỏ ngày sớm hơn ngày nhận
+ * trong mã hồ sơ (vd hồ sơ nhận 23/12 mà đọc ra hạn 22/12 là đọc nhầm sang hồ sơ khác).
+ */
+function extractDueDate(pageText, dossierCode) {
+  const lines = (pageText || "").split(/\r?\n/);
+  const labelRe = /ngày hẹn trả|hạn trả|ngày trả kết quả|hạn giải quyết|hạn xử lý/i;
+  const receivedKey = receivedDateKeyFromCode(dossierCode);
+  for (let i = 0; i < lines.length; i++) {
+    const m = labelRe.exec(lines[i]);
+    if (!m) continue;
+    const afterLabel = lines[i].slice(m.index + m[0].length);
+    const parsed = parseVnDateToIso(afterLabel) ||
+      (afterLabel.trim().replace(/[:\-\s]/g, "") === "" ? parseVnDateToIso(lines[i + 1] || "") : null);
+    if (!parsed) continue;
+    if (receivedKey && isoToVnDateKey(parsed) < receivedKey) continue;
+    return parsed;
+  }
+  return null;
+}
+
+/** "H17.107-261223-150001" -> "2026-12-23" (ngày tiếp nhận nằm trong mã hồ sơ). */
+function receivedDateKeyFromCode(code) {
+  const m = String(code || "").match(/-(\d{2})(\d{2})(\d{2})-\d{6,8}$/);
+  if (!m) return "";
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return "";
+  return `20${m[1]}-${m[2]}-${m[3]}`;
+}
+
+function isoToVnDateKey(iso) {
+  const ms = Date.parse(iso || "");
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
 function extractAssignee() {
@@ -79,8 +146,37 @@ function detectFeeFreeFromPage(pageText, feeAmount) {
   );
 }
 
+/**
+ * Trạng thái thanh toán đọc từ vùng chi tiết hồ sơ.
+ * - Chỉ nhận cụm từ ở dạng giá trị ("Trạng thái thanh toán: Đã thanh toán", "Thanh toán thành công"),
+ *   bỏ qua chữ "Đã thanh toán" đứng một mình là tên tab / bộ lọc / tiêu đề cột.
+ * - "Chưa thanh toán" thắng "Đã thanh toán" khi cả hai cùng xuất hiện (thường là danh sách lựa chọn).
+ */
+function detectPaymentStatusFromText(text) {
+  const lines = String(text || "").split(/\r?\n/).map((l) => l.trim().toLowerCase());
+  let paid = false;
+  let unpaid = false;
+  let qr = false;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (!l) continue;
+    const next = lines[i + 1] || "";
+    const isLabel = /trạng thái thanh toán|tình trạng thanh toán|tình trạng nộp phí|trạng thái nộp phí/.test(l);
+    const valueText = isLabel ? `${l} ${next}` : l;
+    if (/chưa thanh toán|chưa nộp phí|chưa nộp lệ phí/.test(valueText) && (isLabel || l.length <= 40)) {
+      unpaid = true;
+    }
+    if (/thanh toán thành công|giao dịch thành công/.test(l)) paid = true;
+    if (isLabel && /đã thanh toán|đã nộp/.test(valueText)) paid = true;
+    if (/thanh toán bằng mã qr|quét mã qr/.test(l)) qr = true;
+  }
+  if (unpaid) return "unpaid";
+  if (paid) return "paid";
+  if (qr) return "qr_pending";
+  return "unpaid";
+}
+
 function extractFeeAndPayment(pageText, wf) {
-  const lower = (pageText || "").toLowerCase();
   let feeAmount = 0;
   const feeMatch = (pageText || "").match(
     /(?:tổng tiền|số tiền phải thanh toán|số tiền|thành tiền)[^\d]{0,20}([\d.,]{3,12})/i
@@ -93,16 +189,7 @@ function extractFeeAndPayment(pageText, wf) {
     wf && wf.hasFee === false
       ? false
       : !detectFeeFreeFromPage(pageText, feeAmount);
-  let paymentStatus = hasFee ? "unpaid" : "not_applicable";
-  if (hasFee) {
-    if (lower.includes("thanh toán thành công") ||
-        lower.includes("đã thanh toán")) {
-      paymentStatus = "paid";
-    } else if (lower.includes("thanh toán bằng mã qr") ||
-        lower.includes("quét mã qr")) {
-      paymentStatus = "qr_pending";
-    }
-  }
+  const paymentStatus = hasFee ? detectPaymentStatusFromText(pageText) : "not_applicable";
   return { hasFee, feeAmount, paymentStatus };
 }
 
@@ -131,8 +218,9 @@ function extractDossierCodeFromPage() {
     document.title || "",
     document.body ? (document.body.innerText || "").slice(0, 8000) : "",
   ];
+  // Số thứ tự hồ sơ 6–8 chữ số, không dính thêm chữ số (khớp DOSSIER_REGEX của dossierExtractor)
   const strictRe =
-    /\b((?:[0-9]{3}\.[0-9]{2}\.[0-9]{2}\.)?[A-Z][0-9]{2}(?:\.[0-9A-Z]{2,4})?-[0-9]{6}-[0-9]{3,8})\b/i;
+    /\b((?:[0-9]{3}\.[0-9]{2}\.[0-9]{2}\.)?[A-Z][0-9]{2}(?:\.[0-9A-Z]{2,4})?-[0-9]{6}-[0-9]{6,8})(?![0-9])/i;
   for (const src of sources) {
     const m = src.match(strictRe);
     if (m && m[1]) return m[1];
@@ -140,13 +228,14 @@ function extractDossierCodeFromPage() {
   return "";
 }
 
-function extractDossierContext(currentWorkflows) {
-  const pageText = document.body ? (document.body.innerText || "") : "";
+function extractDossierContext(currentWorkflows, dossierCode) {
+  // Đọc trong vùng chi tiết hồ sơ (hộp thoại đang mở) thay vì toàn trang
+  const pageText = getDetailScopeText();
   const procedureCode = extractProcedureCode(pageText, currentWorkflows);
   const wf = (currentWorkflows && procedureCode)
     ? currentWorkflows[procedureCode]
     : null;
-  const dueDate = extractDueDate(pageText);
+  const dueDate = extractDueDate(pageText, dossierCode || extractDossierCodeFromPage());
   const assignee = extractAssignee();
   const { hasFee, feeAmount, paymentStatus } = extractFeeAndPayment(
     pageText,
@@ -213,6 +302,10 @@ if (typeof window !== "undefined") {
   window.DossierContext = {
     extractDossierContext,
     extractDossierCodeFromPage,
+    extractDueDate,
+    detectPaymentStatusFromText,
+    receivedDateKeyFromCode,
+    findDossierDetailScope,
     savePendingReceive,
     consumePendingReceive,
     parseVnDateToIso,
