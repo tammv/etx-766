@@ -176,6 +176,64 @@ function detectPaymentStatusFromText(text) {
   return "unpaid";
 }
 
+/**
+ * Hình thức nộp hồ sơ đọc từ vùng chi tiết: true = trực tuyến, false = trực tiếp / bưu chính,
+ * undefined = không đọc được (giữ cách tính cũ, không trừ điểm).
+ */
+function detectSubmissionChannelFromText(text) {
+  const lines = String(text || "").split(/\r?\n/).map((l) => l.trim().toLowerCase());
+  const labelRe = /hình thức nộp|kênh nộp|hình thức tiếp nhận|kênh tiếp nhận|nguồn hồ sơ|hình thức gửi hồ sơ/;
+  for (let i = 0; i < lines.length; i++) {
+    // "Hình thức nộp phí / lệ phí / thanh toán" là hình thức trả tiền, không phải kênh nộp hồ sơ
+    if (/nộp (?:lệ )?phí|nộp tiền|thanh toán/.test(lines[i])) continue;
+    const m = labelRe.exec(lines[i]);
+    if (!m) continue;
+    let value = lines[i].slice(m.index + m[0].length)
+      .replace(/^\s*(?:hồ sơ)?[\s:\-–]*/, "").trim();
+    if (!value) value = (lines[i + 1] || "").trim();
+    if (!value || value.length > 80) continue;
+    if (/trực tuyến|online|dịch vụ công|dvcqg|cổng quốc gia|qua mạng/.test(value)) return true;
+    if (/trực tiếp|tại quầy|bưu chính|bưu điện/.test(value)) return false;
+  }
+  return undefined;
+}
+
+/**
+ * Số hóa đầu vào (SHHS): true = có tệp scan thành phần hồ sơ, false = còn ô "Chọn tệp" trống và
+ * không có tệp nào, undefined = không xác định (giữ cách tính cũ).
+ */
+function detectInputScanState(digState) {
+  if (!digState) return undefined;
+  if (digState.hasInputFile) return true;
+  if (digState.missingInput) return false;
+  return undefined;
+}
+
+/**
+ * Kết quả điện tử (KQĐT): true = thấy tệp kết quả, false = tìm thấy ô "Kết quả xử lý" nhưng không có
+ * tệp, undefined = không thấy ô kết quả (không kết luận được, không trừ điểm).
+ */
+function detectResultFileState(digState) {
+  if (!digState) return undefined;
+  if (digState.hasResultFile) return true;
+  if (digState.resultBox) return false;
+  return undefined;
+}
+
+/** Hình thức thu phí đang chọn: "offline" (tiền mặt/tại quầy), "online", hoặc "" (không rõ). */
+function detectPaymentChannel() {
+  const pv = typeof window !== "undefined" ? window.PreflightValidator : null;
+  if (!pv || typeof pv.detectSelectedPaymentMethod !== "function") return "";
+  try {
+    const m = pv.detectSelectedPaymentMethod() || {};
+    if (m.selectedCash && !m.selectedOnline) return "offline";
+    if (m.selectedOnline && !m.selectedCash) return "online";
+  } catch (e) {
+    // DOM không đọc được
+  }
+  return "";
+}
+
 function extractFeeAndPayment(pageText, wf) {
   let feeAmount = 0;
   const feeMatch = (pageText || "").match(
@@ -194,7 +252,9 @@ function extractFeeAndPayment(pageText, wf) {
 }
 
 function extractDigitizedCount() {
-  const links = Array.from(document.querySelectorAll("a, span, td"));
+  // Chỉ đếm tệp trong vùng chi tiết hồ sơ đang mở (toàn trang có tệp của hồ sơ khác / biểu mẫu)
+  const scope = findDossierDetailScope() || document;
+  const links = Array.from(scope.querySelectorAll("a, span, td"));
   const files = new Set();
   for (const el of links) {
     const txt = (el.innerText || "").trim();
@@ -255,7 +315,17 @@ function extractDossierContext(currentWorkflows, dossierCode) {
       : null;
   const hasSignedResult = Boolean(digState && digState.hasResultFile);
   const savedToRepo = Boolean(digState && digState.repoDone);
+  // Trường mới (undefined = không đọc được -> máy tính điểm giữ cách cũ cho hồ sơ đó)
+  const isOnline = detectSubmissionChannelFromText(pageText);
+  const hasInputScan = detectInputScanState(digState);
+  const hasResultFile = detectResultFileState(digState);
+  const paymentChannel = detectPaymentChannel();
   return {
+    isOnline,
+    hasInputScan,
+    hasResultFile,
+    paymentChannel,
+    dueDateSource: dueDate ? "page" : "",
     procedureCode,
     softwareId: (wf && wf.softwareId) || "btp-hotich",
     workingDayLimit: (wf && wf.workingDayLimit) || 1,
@@ -304,6 +374,9 @@ if (typeof window !== "undefined") {
     extractDossierCodeFromPage,
     extractDueDate,
     detectPaymentStatusFromText,
+    detectSubmissionChannelFromText,
+    detectInputScanState,
+    detectResultFileState,
     receivedDateKeyFromCode,
     findDossierDetailScope,
     savePendingReceive,

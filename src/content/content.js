@@ -290,7 +290,7 @@ function tryBindPendingReceive(dossierId, rowText) {
     statusCode: 2,
     source: "auto_list",
     isDigitized: (pending.digitizedCount || 0) > 0,
-    isOnline: true,
+    // Hình thức nộp lấy từ trang lúc tiếp nhận (pending.isOnline); không còn gán cứng "trực tuyến"
     dossierId,
     ...pending,
     dueDate,
@@ -598,7 +598,7 @@ function handleActionSuccess(actionText, dossierId, statusCode, idSource) {
       statusCode: 2,
       source: "auto_click",
       isDigitized: (ctx.digitizedCount || 0) > 0 || true,
-      isOnline: true,
+      // isOnline lấy từ ctx (đọc nhãn "Hình thức nộp"); không đọc được thì để trống = giữ cách tính cũ
       hasFee: !isFeeFree,
       dossierId: resolvedId || null,
       actionLabel: actionText,
@@ -622,6 +622,8 @@ function handleActionSuccess(actionText, dossierId, statusCode, idSource) {
       lower.includes("xuất hóa đơn") || lower.includes("xuất biên lai")) {
     const isInvoicePaid = lower.includes("xuất hóa đơn") ||
       lower.includes("xuất biên lai") || ctx.paymentStatus === "paid";
+    // Đang chọn thu tiền mặt / tại quầy: đã thu nhưng KHÔNG phải thanh toán trực tuyến
+    const isOfflinePay = ctx.paymentChannel === "offline" && !lower.includes("qr");
     eventType = {
       type: "PAYMENT_SUCCESS",
       statusCode: 6,
@@ -629,9 +631,9 @@ function handleActionSuccess(actionText, dossierId, statusCode, idSource) {
       hasFee: true,
       dossierId: resolvedId || null,
       actionLabel: actionText,
-      kpiFlags: { ...kpiFlags, paymentOnline: true, feeExempt: false },
+      kpiFlags: { ...kpiFlags, paymentOnline: !isOfflinePay, feeExempt: false },
       ...ctx,
-      paymentStatus: isInvoicePaid ? "paid" : "qr_pending",
+      paymentStatus: isOfflinePay ? "paid_offline" : (isInvoicePaid ? "paid" : "qr_pending"),
     };
   } else if (statusCode === 9 || statusCode === 10 ||
       lower.includes("trả kết quả") || lower.includes("kết thúc")) {

@@ -36,7 +36,8 @@ function stripLegacySeededWorkflows(workflowsMap) {
 }
 
 function getInitialStats() {
-  const todayStr = new Date().toISOString().split("T")[0];
+  // Ngày theo giờ Việt Nam (trước 7h sáng toISOString() còn là ngày hôm trước)
+  const todayStr = toVnDateKey(Date.now());
   return {
     date: todayStr,
     totalReceived: 0,
@@ -64,16 +65,26 @@ function calculateBreakdownValues(stats) {
   } else if (feeReq > 0) {
     payment = Math.min(10.0, ((stats.onlinePayments || 0) / feeReq) * 10.0);
   }
+  // Số hóa = 11đ SHHS (đầu vào / hồ sơ tiếp nhận) + 11đ KQĐT (kết quả điện tử / hồ sơ đã xử lý xong).
+  // Chưa có hồ sơ xong (resultRequired = 0) hoặc dữ liệu cũ thiếu trường: KQĐT tính đủ như cách cũ.
+  const inputPart = rec > 0
+    ? Math.min(11.0, ((stats.digitizedReceived || 0) / rec) * 11.0) : 0;
+  const resultReq = Number(stats.resultRequired) || 0;
+  const resultPart = rec === 0
+    ? 0
+    : (resultReq > 0 && typeof stats.resultDigitized === "number"
+      ? Math.min(11.0, (stats.resultDigitized / resultReq) * 11.0)
+      : (rec > 0 ? Math.min(11.0, ((stats.digitizedReceived || 0) / rec) * 11.0) : 0));
   return {
     online: rec > 0
       ? Math.min(10.0, ((stats.onlineDossiers || 0) / rec) * 10.0) : 0,
     payment,
-    digitization: rec > 0
-      ? Math.min(22.0, ((stats.digitizedReceived || 0) / rec) * 22.0) : 0,
+    digitization: inputPart + resultPart,
     progress: comp > 0
       ? Math.min(20.0, ((stats.onTimeCompleted || 0) / comp) * 20.0) : 0,
+    // Hài lòng / Công khai: số chính thức nếu đã đồng bộ (applyOfficialToStats), không có thì 18 / 6 như cũ
     satisfaction: Math.min(18.0, stats.satisfactionScore || 18.0),
-    transparency: rec > 0 || comp > 0 ? 6.0 : 0,
+    transparency: rec > 0 || comp > 0 ? Math.min(6.0, stats.transparencyScore || 6.0) : 0,
   };
 }
 
@@ -380,19 +391,31 @@ function recalculateStatsFromDossiers(dossierStates, existingStats) {
   let totalCompleted = 0;
   let onTimeCompleted = 0;
 
+  let resultDigitized = 0;
+  let resultRequired = 0;
+  const flagCoverage = { online: 0, inputScan: 0, resultFile: 0 };
+
   for (const d of Object.values(dossiers || {})) {
     if (!d || !isValidStoredDossierId(d.dossierId)) continue;
     totalReceived += 1;
-    onlineDossiers += 1;
-    if ((Number(d.digitizedCount) || 0) > 0 || (Number(d.currentStatus) || 0) >= 2) {
-      digitizedReceived += 1;
+    // Trực tuyến: chỉ trừ khi đọc rõ "Hình thức nộp: Trực tiếp/Bưu chính"; không đọc được -> như cũ
+    if (d.isOnline === true || d.isOnline === false) flagCoverage.online += 1;
+    if (d.isOnline !== false) onlineDossiers += 1;
+    // SHHS (số hóa đầu vào): chỉ trừ khi thấy rõ chưa có tệp scan; không xác định -> như cũ
+    if (d.hasInputScan === true || d.hasInputScan === false) flagCoverage.inputScan += 1;
+    if (isInputDigitized(d)) digitizedReceived += 1;
+    // KQĐT (kết quả điện tử): chỉ xét hồ sơ đã xử lý xong (Mã 9/10)
+    if ((Number(d.currentStatus) || 0) >= 9) {
+      resultRequired += 1;
+      if (d.hasResultFile === true || d.hasResultFile === false) flagCoverage.resultFile += 1;
+      if (d.hasResultFile !== false) resultDigitized += 1;
     }
     const passed6 = hasRecordPassedCode6(d);
     const isFeeFree =
       !passed6 && (d.hasFee === false || d.paymentStatus === "not_applicable");
     if (!isFeeFree) {
       feeRequiredCount += 1;
-      if (passed6 || d.paymentStatus === "paid" || d.paymentStatus === "qr_pending") {
+      if (isOnlinePaymentStatus(d, passed6)) {
         onlinePayments += 1;
       }
     }
@@ -407,12 +430,15 @@ function recalculateStatsFromDossiers(dossierStates, existingStats) {
       if (!hasOverdue) onTimeCompleted += 1;
     }
   }
+  // Chưa có hồ sơ xong trong ngày: tạm tính tiến độ theo hồ sơ đang giữ chưa quá hạn (đánh dấu ước tính)
+  let progressEstimated = false;
   if (totalCompleted === 0 && totalReceived > 0) {
     const overdueCnt = Object.values(dossiers || {}).filter((d) =>
       (d.slaAlerts || []).some((a) => a.severity === "danger")
     ).length;
     totalCompleted = totalReceived;
     onTimeCompleted = Math.max(0, totalReceived - overdueCnt);
+    progressEstimated = true;
   }
   return {
     ...base,
@@ -423,17 +449,37 @@ function recalculateStatsFromDossiers(dossierStates, existingStats) {
     onlinePayments,
     totalCompleted,
     onTimeCompleted,
+    resultDigitized,
+    resultRequired,
+    progressEstimated,
+    flagCoverage,
   };
+}
+
+/** SHHS: true/false đọc được trên trang thắng; không xác định -> cách cũ (đã tiếp nhận = đã số hóa). */
+function isInputDigitized(d) {
+  if (d.hasInputScan === true) return true;
+  if (d.hasInputScan === false) return false;
+  return (Number(d.digitizedCount) || 0) > 0 || (Number(d.currentStatus) || 0) >= 2;
+}
+
+/** TTTT: thanh toán trực tuyến; thu tiền mặt tại quầy (paid_offline) không tính. */
+function isOnlinePaymentStatus(d, passed6) {
+  if (d.paymentStatus === "paid_offline") return false;
+  return Boolean(passed6) || d.paymentStatus === "paid" || d.paymentStatus === "qr_pending";
 }
 
 async function handleGetStats(sendResponse) {
   const data = await chrome.storage.local.get([
     STORAGE_STATS,
     STORAGE_DOSSIER_STATES,
+    STORAGE_OFFICIAL,
   ]);
   const dossierStates = data[STORAGE_DOSSIER_STATES] || {};
+  const official = data[STORAGE_OFFICIAL] || null;
   let rawStats = data[STORAGE_STATS] || getInitialStats();
   rawStats = recalculateStatsFromDossiers(dossierStates, rawStats);
+  applyOfficialToStats(rawStats, official);
   if (Array.isArray(rawStats.recentDossiers)) {
     rawStats.recentDossiers = rawStats.recentDossiers.filter((d) =>
       isValidStoredDossierId(d && (d.id || d.dossierId))
@@ -446,7 +492,27 @@ async function handleGetStats(sendResponse) {
   }
   await chrome.storage.local.set({ [STORAGE_STATS]: rawStats });
   const scoreResult = computeScoreBreakdown(rawStats);
-  sendResponse({ success: true, stats: rawStats, scoreResult });
+  // Điểm hôm nay chỉ là ước tính trong ngày; kèm điểm chính thức (cả kỳ) + ảnh hưởng ước tính
+  const calibration = computeOfficialCalibration(official, scoreResult, rawStats);
+  sendResponse({ success: true, stats: rawStats, scoreResult, calibration });
+}
+
+/** Lưu số liệu chính thức ngay khi cán bộ bấm đồng bộ trên bochiso766 (không chờ máy chủ). */
+async function cacheOfficialFromBochisoPayload(payload) {
+  const om = payload && payload.officialMetrics;
+  if (!om) return;
+  const procs = (payload.snapshot && payload.snapshot.procedures) || [];
+  const periodReceived = (om.summaryTotals && Number(om.summaryTotals.received)) ||
+    procs.reduce((s, p) => s + (Number(p.received) || 0), 0);
+  const official = normalizeOfficialForCache({ ...om, periodReceived });
+  if (!official) return;
+  const prev = (await chrome.storage.local.get(STORAGE_OFFICIAL))[STORAGE_OFFICIAL];
+  // Không để điểm ước tính đè điểm chính xác đã có của cùng ngày dữ liệu
+  if (prev && prev.isExactScore && !official.isExactScore && prev.dataDate === official.dataDate) {
+    return;
+  }
+  if (!official.sixGroups && prev && prev.sixGroups) official.sixGroups = prev.sixGroups;
+  await chrome.storage.local.set({ [STORAGE_OFFICIAL]: official });
 }
 
 function resolveStatusCodeFromEvent(eventData) {
@@ -549,7 +615,7 @@ function recordStatusOnDossier(dossierStates, payload) {
   if (statusCode === 6) {
     // Đã qua bước thu phí (xuất hóa đơn/biên lai hoặc tạo QR) mới coi là có thanh toán
     record.hasFee = true;
-    if (record.paymentStatus !== "paid") {
+    if (record.paymentStatus !== "paid" && record.paymentStatus !== "paid_offline") {
       record.paymentStatus = payload.paymentStatus === "paid" ? "paid" : "qr_pending";
     }
   }
@@ -575,6 +641,10 @@ function recordStatusOnDossier(dossierStates, payload) {
       hasSignedResult: Boolean(record.hasSignedResult),
       savedToRepo: Boolean(record.savedToRepo),
       dueDate: record.dueDate || null,
+      isOnline: record.isOnline,
+      hasInputScan: record.hasInputScan,
+      hasResultFile: record.hasResultFile,
+      dueDateSource: record.dueDateSource || "",
       fromStatus: prevStatus,
       toStatus: 9,
       actionLabel: "Đã xử lý xong (Tự bù mốc Mã 9)",
@@ -608,6 +678,10 @@ function recordStatusOnDossier(dossierStates, payload) {
     digitizedCount: record.digitizedCount || 0,
     dueDate: record.dueDate || null,
     csdlChecked: Boolean(record.csdlChecked),
+    isOnline: record.isOnline,
+    hasInputScan: record.hasInputScan,
+    hasResultFile: record.hasResultFile,
+    dueDateSource: record.dueDateSource || "",
     fromStatus: inferredCode9 ? 9 : prevStatus,
     toStatus: statusCode,
     actionLabel: payload.actionLabel || `Chuyển Mã ${statusCode}`,
@@ -637,19 +711,21 @@ function applyStatsForEvent(stats, eventData, statusCode, dossierRecord) {
     if (!isFeeFree) {
       stats.feeRequiredCount = (stats.feeRequiredCount || 0) + 1;
     }
-    stats.digitizedReceived += 1;
-    if (eventData.isOnline) stats.onlineDossiers += 1;
+    if (eventData.hasInputScan !== false) stats.digitizedReceived += 1;
+    if (eventData.isOnline !== false) stats.onlineDossiers += 1;
     if (
       !isFeeFree &&
       (eventData.paymentStatus === "paid" ||
         eventData.paymentStatus === "qr_pending")
     ) {
+      // paid_offline (tiền mặt tại quầy) không vào nhánh này -> không tính TTTT
       if (!dossierRecord || !dossierRecord.paymentCounted) {
         stats.onlinePayments += 1;
         if (dossierRecord) dossierRecord.paymentCounted = true;
       }
     }
   } else if (eventData.type === "PAYMENT_SUCCESS" || statusCode === 6) {
+    if (eventData.paymentStatus === "paid_offline") return;
     if (!dossierRecord || !dossierRecord.paymentCounted) {
       stats.onlinePayments += 1;
       if (dossierRecord) dossierRecord.paymentCounted = true;
@@ -1333,7 +1409,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message.action === "PUSH_BOCHISO_SNAPSHOT") {
-    pushBochisoSnapshotToBackend(message.data)
+    cacheOfficialFromBochisoPayload(message.data)
+      .catch(() => {})
+      .then(() => pushBochisoSnapshotToBackend(message.data))
       .then(sendResponse)
       .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;

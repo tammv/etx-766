@@ -755,6 +755,7 @@ if (typeof window !== "undefined") {
     getThreeKpiChecklistStatus,
     detectIdentityLookupState,
     detectDigitizationState,
+    detectSelectedPaymentMethod,
     evaluateCurrentDossierScore,
     resetSessionActionFlags,
     markIdentityChecked,

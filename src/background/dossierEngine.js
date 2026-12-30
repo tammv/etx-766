@@ -11,6 +11,28 @@ const STORAGE_QUEUE_DROPPED = "ETX_766_QUEUE_DROPPED";
 // Máy chủ nhận tối đa 100 sự kiện / lần (MAX_EVENTS_BATCH) -> gửi theo lô.
 const FLUSH_BATCH_SIZE = 100;
 
+/** true / false giữ nguyên; còn lại (undefined, "", chuỗi) -> null = "không đọc được trên trang". */
+function toTriState(v) {
+  return v === true || v === false ? v : null;
+}
+
+/**
+ * Gộp cờ 3 trạng thái qua nhiều lần thao tác: đã thấy true thì giữ true (đã có tệp/đã xác định trực
+ * tuyến); false chỉ ghi khi chưa từng có true; null không ghi đè giá trị đã biết.
+ */
+function mergeStickyTrue(prev, next) {
+  const n = toTriState(next);
+  if (n === true || prev === true) return true;
+  if (n === false) return false;
+  return toTriState(prev);
+}
+
+/** Hình thức nộp: lần đọc mới (true/false) thay giá trị cũ; null không ghi đè. */
+function mergeLatestKnown(prev, next) {
+  const n = toTriState(next);
+  return n === null ? toTriState(prev) : n;
+}
+
 function generateEventId() {
   const rand = Math.random().toString(36).slice(2, 8);
   return `evt_${Date.now()}_${rand}`;
@@ -46,6 +68,12 @@ function createDossierEvent(params) {
     ),
     syncStatus: params.syncStatus || "ok",
     dueDate: params.dueDate || null,
+    // Cờ đo chính xác (null = không đọc được, máy chủ giữ cách tính cũ cho hồ sơ đó)
+    isOnline: toTriState(params.isOnline),
+    hasInputScan: toTriState(params.hasInputScan),
+    hasResultFile: toTriState(params.hasResultFile),
+    dueDateSource: params.dueDateSource || "",
+    idSource: params.idSource || "",
     timestamp: params.timestamp || nowIso,
   };
 }
@@ -73,6 +101,11 @@ function appendTimelineEntry(record, eventObj, note) {
     csdlChecked: Boolean(eventObj.csdlChecked || record.csdlChecked),
     syncStatus: eventObj.syncStatus || "ok",
     dueDate: eventObj.dueDate || null,
+    isOnline: toTriState(eventObj.isOnline),
+    hasInputScan: toTriState(eventObj.hasInputScan),
+    hasResultFile: toTriState(eventObj.hasResultFile),
+    dueDateSource: eventObj.dueDateSource || "",
+    idSource: eventObj.idSource || "",
   });
 }
 
@@ -102,7 +135,10 @@ function syncDossierMetadata(record, payload, statusCode, nowIso) {
   // trạng thái thanh toán chỉ lấy từ chữ đọc được trên trang hoặc thao tác thu phí thật.
   if (statusCode === 6 || (record.transitions && record.transitions[6])) {
     record.hasFee = true;
-    if (record.paymentStatus !== "paid") {
+    if (payload.paymentStatus === "paid_offline") {
+      // Thu tiền mặt tại quầy: đã thu nhưng không phải thanh toán trực tuyến
+      record.paymentStatus = "paid_offline";
+    } else if (record.paymentStatus !== "paid" && record.paymentStatus !== "paid_offline") {
       record.paymentStatus = payload.paymentStatus === "paid" ? "paid" : "qr_pending";
     }
   }
@@ -118,6 +154,14 @@ function syncDossierMetadata(record, payload, statusCode, nowIso) {
   if (payload.savedToRepo || (payload.kpiFlags && payload.kpiFlags.savedToRepo)) {
     record.savedToRepo = true;
   }
+  // Cờ đo chính xác: chỉ ghi khi đọc được trên trang (true/false); không đọc được thì giữ nguyên
+  record.isOnline = mergeLatestKnown(record.isOnline, payload.isOnline);
+  record.hasInputScan = mergeStickyTrue(record.hasInputScan, payload.hasInputScan);
+  record.hasResultFile = mergeStickyTrue(
+    record.hasResultFile,
+    payload.hasResultFile === undefined && payload.hasSignedResult ? true : payload.hasResultFile
+  );
+  if (payload.dueDate && payload.dueDateSource) record.dueDateSource = payload.dueDateSource;
   if (payload.syncStatus) {
     record.syncStatus = payload.syncStatus;
     record.syncSuspectReason = payload.syncSuspectReason || "";
@@ -287,7 +331,7 @@ function buildDossierRecordFromRemote(d) {
     dossierId: d.dossierCode,
     procedureCode: d.procedureCode || "",
     softwareId: d.softwareId || "btp-hotich",
-    workingDayLimit: d.procedureCode === "2.000815" ? 1 : 5,
+    workingDayLimit: Number(d.workingDayLimit) || (SAME_DAY_TTHC.has(String(d.procedureCode || "")) ? 1 : 5),
     currentStatus: Number(d.currentStatus) || 1,
     currentAssignee: d.currentAssignee || d.officerName || "",
     statusEnteredAt: d.updatedAt || new Date().toISOString(),
@@ -385,10 +429,17 @@ async function pullOfficerOverviewFromBackend(overrideBaseUrl, overrideKey) {
       }
     });
     const syncedStats = buildStatsFromRemoteOverview(remote);
-    await chrome.storage.local.set({
+    const toSet = {
       ETX_766_DOSSIER_STATES: mergedStates,
       ETX_766_DAILY_STATS: syncedStats,
-    });
+    };
+    // Máy chủ mới trả kèm số liệu chính thức của đơn vị; máy chủ cũ không có -> giữ bản đã lưu
+    const official = normalizeOfficialForCache(remote.official);
+    if (official) {
+      toSet[STORAGE_OFFICIAL] = official;
+      applyOfficialToStats(syncedStats, official);
+    }
+    await chrome.storage.local.set(toSet);
     return {
       pulled: true,
       dossierCount: (remote.dossiers || []).length,
@@ -576,6 +627,11 @@ function buildEventFromTimeline(dossierId, record, step) {
     csdlChecked: Boolean(pickStepFlag(step, record, "csdlChecked", false)),
     syncStatus: pickStepFlag(step, record, "syncStatus", "ok"),
     dueDate: pickStepFlag(step, record, "dueDate", null),
+    isOnline: toTriState(pickStepFlag(step, record, "isOnline", null)),
+    hasInputScan: toTriState(pickStepFlag(step, record, "hasInputScan", null)),
+    hasResultFile: toTriState(pickStepFlag(step, record, "hasResultFile", null)),
+    dueDateSource: pickStepFlag(step, record, "dueDateSource", ""),
+    idSource: (step && step.idSource) || "",
     timestamp: step.timestamp,
   };
 }
@@ -725,6 +781,42 @@ const SAME_DAY_TTHC = new Set([
   "1.000635",
 ]);
 
+/**
+ * Cộng N ngày làm việc (bỏ T7, CN và ngày nghỉ lễ trong ETX766_HOLIDAYS) theo giờ Việt Nam.
+ * Hạn rơi vào 17:00 VN của ngày làm việc thứ N; nộp sau 15:00 thì tính từ ngày làm việc kế tiếp.
+ */
+const ETX766_HOLIDAYS = new Set([
+  // Dương lịch cố định; ngày nghỉ Tết âm lịch/bù cần cập nhật theo thông báo hằng năm
+  "2026-01-01", "2026-04-30", "2026-05-01", "2026-09-01", "2026-09-02",
+  "2027-01-01", "2027-04-30", "2027-05-01", "2027-09-02",
+]);
+
+function isVnWorkingDay(y, m, d) {
+  const dt = new Date(Date.UTC(y, m, d));
+  const wd = dt.getUTCDay();
+  if (wd === 0 || wd === 6) return false;
+  return !ETX766_HOLIDAYS.has(dt.toISOString().slice(0, 10));
+}
+
+function addVnWorkingDaysMs(startMs, days) {
+  const vn = new Date(startMs + 7 * 3600 * 1000);
+  let y = vn.getUTCFullYear();
+  let m = vn.getUTCMonth();
+  let d = vn.getUTCDate();
+  // Nộp sau 15:00 hoặc vào ngày nghỉ: ngày bắt đầu tính là ngày làm việc kế tiếp
+  const startsNextDay = vn.getUTCHours() >= 15 || !isVnWorkingDay(y, m, d);
+  let added = startsNextDay ? 0 : 1;
+  const need = Math.max(1, Number(days) || 1);
+  while (added < need) {
+    const next = new Date(Date.UTC(y, m, d + 1));
+    y = next.getUTCFullYear();
+    m = next.getUTCMonth();
+    d = next.getUTCDate();
+    if (isVnWorkingDay(y, m, d)) added += 1;
+  }
+  return Date.UTC(y, m, d, 10, 0, 0); // 17:00 giờ VN
+}
+
 function resolveDefaultDueMs(record, startMs) {
   if (record.dueDate) {
     const parsed = Date.parse(record.dueDate);
@@ -742,7 +834,8 @@ function resolveDefaultDueMs(record, startMs) {
       ? Date.UTC(y, m, d, 10, 0, 0)
       : Date.UTC(y, m, d + 1, 5, 0, 0);
   }
-  return startMs + (Number(record.workingDayLimit) || 3) * 24 * 3600 * 1000;
+  // Trước đây cộng ngày lịch (N x 24h) -> hồ sơ nhận thứ Sáu bị báo quá hạn sai qua T7/CN
+  return addVnWorkingDaysMs(startMs, Number(record.workingDayLimit) || 3);
 }
 
 function computeDossierMetrics(record, nowMs) {
@@ -821,6 +914,120 @@ function evaluateAllDossierSla(dossierStates) {
     res.alerts.forEach((a) => alerts.push(a));
   }
   return { dossiers: enriched, slaAlerts: alerts };
+}
+
+/** Hài lòng / Công khai không đo được trong ngày: dùng số chính thức thay giả định 18 / 6. */
+function applyOfficialToStats(stats, official) {
+  if (!stats || !official || !official.sixGroups) return stats;
+  const g = official.sixGroups;
+  if (Number(g.satisfaction) > 0) stats.satisfactionScore = Number(g.satisfaction);
+  if (Number(g.transparency) > 0) stats.transparencyScore = Number(g.transparency);
+  return stats;
+}
+
+// ===== Hiệu chỉnh theo số liệu chính thức (bochiso766 / Cổng DVCQG) =====
+const STORAGE_OFFICIAL = "ETX_766_OFFICIAL_METRICS";
+const OFFICIAL_GROUP_MAX = {
+  transparency: 6, progress: 20, online: 10, payment: 10, digitization: 22, satisfaction: 18,
+};
+const OFFICIAL_GROUP_PATTERNS = {
+  transparency: /công khai/i,
+  progress: /tiến độ/i,
+  online: /dịch vụ công/i,
+  payment: /thanh toán/i,
+  digitization: /số (hóa|hoá|hoa)/i,
+  satisfaction: /hài lòng/i,
+};
+
+/** 6 nhóm: nhận object {progress..} hoặc mảng [{name, score}] -> object số (null nếu không có gì). */
+function normalizeOfficialSixGroups(raw) {
+  if (!raw) return null;
+  const out = {};
+  const keys = Object.keys(OFFICIAL_GROUP_MAX);
+  if (Array.isArray(raw)) {
+    raw.forEach((g) => {
+      const name = String((g && g.name) || "");
+      if (/tổng/i.test(name)) return;
+      const key = keys.find((k) => OFFICIAL_GROUP_PATTERNS[k].test(name));
+      if (key && out[key] === undefined) out[key] = Number(g.score) || 0;
+    });
+  } else if (typeof raw === "object") {
+    keys.forEach((k) => {
+      if (raw[k] !== undefined && raw[k] !== null) out[k] = Number(raw[k]) || 0;
+    });
+  }
+  keys.forEach((k) => {
+    if (out[k] !== undefined) out[k] = Math.min(OFFICIAL_GROUP_MAX[k], Math.max(0, out[k]));
+  });
+  return keys.some((k) => Number(out[k]) > 0) ? out : null;
+}
+
+/** Chuẩn hóa số liệu chính thức để lưu trên máy (null nếu không có điểm hợp lệ). */
+function normalizeOfficialForCache(raw, nowMs) {
+  if (!raw || typeof raw !== "object") return null;
+  const score = Number(raw.currentScore);
+  if (!Number.isFinite(score) || score <= 0 || score > 100) return null;
+  const totals = raw.summaryTotals || {};
+  const periodReceived = Number(raw.periodReceived) || Number(totals.received) || 0;
+  return {
+    dataDate: String(raw.dataDate || ""),
+    currentScore: Math.round(score * 100) / 100,
+    isExactScore: Boolean(raw.isExactScore),
+    sixGroups: normalizeOfficialSixGroups(raw.sixGroups),
+    periodReceived: periodReceived > 0 ? Math.round(periodReceived) : 0,
+    cachedAt: new Date(nowMs || Date.now()).toISOString(),
+  };
+}
+
+/**
+ * Điểm chính thức + ảnh hưởng ước tính của hôm nay.
+ * Điểm chính thức là cộng dồn cả kỳ; hồ sơ hôm nay chỉ chiếm tỷ trọng w = hôm nay / (kỳ + hôm nay),
+ * nên điểm dự kiến từng nhóm = chính thức + (hôm nay − chính thức) × w. Không có số hồ sơ cả kỳ
+ * hoặc thiếu 6 nhóm -> không tính ảnh hưởng (impact = null), chỉ hiển thị điểm chính thức.
+ */
+function computeOfficialCalibration(official, scoreResult, stats) {
+  if (!official || !(Number(official.currentScore) > 0)) return null;
+  const todayCount = Number(stats && stats.totalReceived) || 0;
+  const period = Number(official.periodReceived) || 0;
+  const groups = official.sixGroups;
+  const base = {
+    officialScore: official.currentScore,
+    officialDate: official.dataDate || "",
+    isExactScore: Boolean(official.isExactScore),
+    todayDossiers: todayCount,
+    periodDossiers: period,
+    weight: null,
+    projectedScore: null,
+    impact: null,
+    groupImpact: null,
+  };
+  const b = scoreResult && scoreResult.breakdown;
+  if (!groups || !b || todayCount === 0 || period === 0) return base;
+  const w = todayCount / (period + todayCount);
+  const groupImpact = {};
+  let projected = 0;
+  Object.keys(OFFICIAL_GROUP_MAX).forEach((k) => {
+    const off = Number(groups[k]);
+    if (!Number.isFinite(off)) return;
+    // Công khai / Hài lòng không đo được trong ngày -> giữ số chính thức
+    const measurable = ["progress", "online", "payment", "digitization"].includes(k);
+    const today = measurable ? Number(b[k]) || 0 : off;
+    const proj = off + (today - off) * w;
+    groupImpact[k] = Math.round((proj - off) * 1000) / 1000;
+    projected += proj;
+  });
+  // Có nhóm thiếu trong số chính thức: không tổng hợp được dự kiến chính xác
+  const complete = Object.keys(OFFICIAL_GROUP_MAX).every((k) => Number.isFinite(Number(groups[k])));
+  const impactSum = Object.values(groupImpact).reduce((s, v) => s + v, 0);
+  return {
+    ...base,
+    weight: Math.round(w * 100000) / 100000,
+    projectedScore: complete
+      ? Math.round(projected * 100) / 100
+      : Math.round((official.currentScore + impactSum) * 100) / 100,
+    impact: Math.round(impactSum * 1000) / 1000,
+    groupImpact,
+  };
 }
 
 async function requestSignedViewDashboardUrl(syncUrl) {

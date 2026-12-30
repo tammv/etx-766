@@ -6,13 +6,31 @@
   const host = (window.location.hostname || "").toLowerCase();
   if (!host.includes("bochiso766.com")) return;
 
+  const parser = window.BochisoParser || null;
+
   function parseVnNumber(raw) {
+    if (parser) return parser.parseVnNumber(raw);
     const clean = String(raw || "")
       .replace(/[^\d,.-]/g, "")
       .replace(/\.(?=\d{3}(\D|$))/g, "")
       .replace(",", ".");
     const num = Number(clean);
     return Number.isNaN(num) ? 0 : num;
+  }
+
+  /** Ánh xạ cột theo tiêu đề bảng (null -> dùng vị trí cột cũ). */
+  function resolveColumnMap(table, dataCellCount) {
+    if (!parser || !table) return null;
+    const headRows = table.querySelectorAll("thead tr");
+    if (!headRows.length) return null;
+    // Chỉ dùng tiêu đề 1 tầng; tiêu đề nhiều tầng (gộp ô) -> giữ vị trí cũ cho an toàn
+    if (headRows.length > 1) return null;
+    const ths = Array.from(headRows[0].querySelectorAll("th, td"));
+    if (ths.some((th) => (Number(th.colSpan) || 1) > 1)) return null;
+    return parser.buildColumnMapFromHeaders(
+      ths.map((th) => th.innerText || ""),
+      dataCellCount
+    );
   }
 
   function extractCardNumber(labelRegex) {
@@ -38,23 +56,39 @@
     const rows = [];
     let totalRow = null;
     const trList = document.querySelectorAll("table tbody tr");
+    const mapCache = new Map();
+    let headerMapped = false;
     trList.forEach((tr) => {
       const cells = Array.from(tr.querySelectorAll("td")).map((td) =>
         (td.innerText || "").trim()
       );
       if (cells.length < 8) return;
-      const nameCell = cells[1] || "";
+      const table = tr.closest("table");
+      const cacheKey = `${cells.length}`;
+      if (!mapCache.has(table)) mapCache.set(table, new Map());
+      const perTable = mapCache.get(table);
+      if (!perTable.has(cacheKey)) perTable.set(cacheKey, resolveColumnMap(table, cells.length));
+      const colMap = perTable.get(cacheKey);
+      if (colMap) headerMapped = true;
+      const nameIdx = colMap ? colMap.name : 1;
+      const nameCell = cells[nameIdx] || "";
       if (!nameCell) return;
 
-      const received = parseVnNumber(cells[2]);
-      const onTime = parseVnNumber(cells[4]);
-      const overdue = parseVnNumber(cells[5]);
-      const online = parseVnNumber(cells[9]);
-      const direct = parseVnNumber(cells[10]);
-      const paidOnline = parseVnNumber(cells[11]);
-      const feeRequired = parseVnNumber(cells[12]);
-      const kqdtPass = parseVnNumber(cells[13]);
-      const shhsPass = parseVnNumber(cells[14]);
+      const m = parser
+        ? parser.extractRowMetrics(cells, colMap)
+        : {
+            received: parseVnNumber(cells[2]),
+            onTime: parseVnNumber(cells[4]),
+            overdue: parseVnNumber(cells[5]),
+            online: parseVnNumber(cells[9]),
+            direct: parseVnNumber(cells[10]),
+            paidOnline: parseVnNumber(cells[11]),
+            feeRequired: parseVnNumber(cells[12]),
+            kqdtPass: parseVnNumber(cells[13]),
+            shhsPass: parseVnNumber(cells[14]),
+          };
+      const { received, onTime, overdue, online, direct, paidOnline,
+        feeRequired, kqdtPass, shhsPass } = m;
 
       if (/toàn bộ thủ tục/i.test(nameCell)) {
         totalRow = {
@@ -103,7 +137,7 @@
         });
       }
     });
-    return { rows, totalRow };
+    return { rows, totalRow, columnSource: headerMapped ? "header" : "position" };
   }
 
   function groupFieldsByMetric(rows, getter) {
@@ -119,7 +153,8 @@
       .sort((a, b) => b.count - a.count);
   }
 
-  function estimateScore86(totals) {
+  function estimateScore86(totals, sixGroups) {
+    if (parser) return parser.estimateScore86(totals, sixGroups);
     const rec = totals.received || 0;
     if (rec <= 0) return 0;
     const progress = ((totals.onTime || 0) / rec) * 20;
@@ -169,7 +204,7 @@
     const dataDate =
       ov.latestDate ||
       (dateMatch ? dateMatch[1] : new Date().toLocaleDateString("vi-VN"));
-    const { rows: procedures, totalRow } = extractTableData();
+    const { rows: procedures, totalRow, columnSource } = extractTableData();
 
     const cardOverdue = extractCardNumber(/Hồ sơ quá hạn/i);
     const cardTotal = extractCardNumber(/Tổng hồ sơ tiếp nhận/i);
@@ -193,7 +228,7 @@
 
     const parsedScore = ov.exactScore;
     const currentScore =
-      parsedScore > 0 ? parsedScore : estimateScore86(summaryTotals);
+      parsedScore > 0 ? parsedScore : estimateScore86(summaryTotals, ov.sixGroups);
 
     const overdueByField = groupFieldsByMetric(procedures, (p) => p.overdue);
     const unpaidByField = groupFieldsByMetric(
@@ -214,7 +249,9 @@
         ? {
             dataDate,
             collectedAt: new Date().toISOString(),
-            sourceName: "Đồng bộ 1 chạm từ bochiso766.com",
+            sourceName: columnSource === "header"
+              ? "Đồng bộ 1 chạm từ bochiso766.com (cột theo tiêu đề)"
+              : "Đồng bộ 1 chạm từ bochiso766.com",
             currentScore,
             isExactScore: parsedScore > 0,
             maxScore: 86,

@@ -66,6 +66,7 @@
         "*://*.bochiso766.com/*"
       ],
       "js": [
+        "src/services/bochisoParser.js",
         "src/content/bochisoSync.js"
       ],
       "all_frames": false,

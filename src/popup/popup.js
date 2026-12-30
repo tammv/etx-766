@@ -76,6 +76,7 @@ function loadDashboardStats() {
     if (!response || !response.stats) return;
     const { stats, scoreResult } = response;
     renderScoreCard(scoreResult);
+    renderOfficialCalibration(response.calibration);
     renderMetrics(stats, scoreResult);
     renderScoreBars(scoreResult);
     renderScoreDiagnostics(stats, scoreResult);
@@ -91,6 +92,33 @@ if (typeof window !== "undefined") {
 function setText(id, text) {
   const el = document.getElementById(id);
   if (el) el.innerText = text;
+}
+
+/** Điểm chính thức (cả kỳ, đồng bộ từ bochiso766) + ảnh hưởng ước tính của hồ sơ hôm nay. */
+function renderOfficialCalibration(cal) {
+  const box = document.getElementById("official-calibration-box");
+  if (!box) return;
+  if (!cal || !(cal.officialScore > 0)) {
+    box.style.display = "none";
+    return;
+  }
+  box.style.display = "block";
+  setText("lbl-official-score", Number(cal.officialScore).toFixed(2));
+  setText(
+    "lbl-official-date",
+    `(${cal.officialDate || "chưa rõ ngày"}${cal.isExactScore ? "" : ", ước tính"})`
+  );
+  let impactText;
+  if (cal.impact === null || cal.impact === undefined) {
+    impactText = cal.todayDossiers > 0
+      ? "Chưa đủ dữ liệu cả kỳ (số hồ sơ / 6 nhóm) để ước tính ảnh hưởng hôm nay."
+      : "Hôm nay chưa có hồ sơ thao tác.";
+  } else {
+    const sign = cal.impact >= 0 ? "+" : "";
+    impactText = `Hồ sơ hôm nay (${cal.todayDossiers}/${cal.periodDossiers + cal.todayDossiers} HS cả kỳ) ` +
+      `ảnh hưởng ước tính ${sign}${cal.impact.toFixed(3)} đ → dự kiến ${Number(cal.projectedScore).toFixed(2)} đ`;
+  }
+  setText("lbl-official-impact", impactText);
 }
 
 function renderScoreCard(scoreResult) {
