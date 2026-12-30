@@ -24,13 +24,13 @@ if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
 }
 const acknowledgedPerScope = new Set();
 const sessionActionFlags = {
-  identityChecked: false,
+  openedRepo: false,
   savedToRepo: false,
   paymentCreated: false,
 };
 
 function resetSessionActionFlags() {
-  sessionActionFlags.identityChecked = false;
+  sessionActionFlags.openedRepo = false;
   sessionActionFlags.savedToRepo = false;
   sessionActionFlags.paymentCreated = false;
 }
@@ -78,46 +78,10 @@ function wrapProceedWithAck(ruleId, targetEl, proceedFn) {
   };
 }
 
-const IDENTITY_CHECKED_PREFIX = "ETX766_ID_CHECKED::";
-
-function getIdentityStorageKey(dossierCode) {
-  const code = dossierCode ||
-    (window.DossierContext &&
-      typeof window.DossierContext.extractDossierCodeFromPage === "function"
-      ? window.DossierContext.extractDossierCodeFromPage()
-      : "") ||
-    (window.location.pathname + window.location.search);
-  return `${IDENTITY_CHECKED_PREFIX}${code}`;
-}
-
-function isIdentityPersisted(dossierCode) {
-  try {
-    return sessionStorage.getItem(getIdentityStorageKey(dossierCode)) === "1";
-  } catch (e) {
-    return false;
-  }
-}
-
-function markIdentityChecked(dossierCode) {
-  sessionActionFlags.identityChecked = true;
-  try {
-    sessionStorage.setItem(getIdentityStorageKey(dossierCode), "1");
-  } catch (e) {
-    // Ignored when sessionStorage is restricted
-  }
-}
-
 function recordPositiveActionClick(actionText) {
   const lower = (actionText || "").toLowerCase();
-  if (lower.includes("danh tính số") || lower.includes("csdlqg") ||
-      lower.includes("tra cứu dân cư") || lower.includes("lấy giấy tờ từ kho") ||
-      lower.includes("khai thác csdl") || lower.includes("lấy dữ liệu") ||
-      lower.includes("tra cứu thông tin") ||
-      lower.includes("tra cứu giấy tờ vneid") ||
-      lower.includes("tra cứu vneid") ||
-      lower.includes("vneid") ||
-      lower.includes("tra cứu dữ liệu")) {
-    markIdentityChecked();
+  if (lower.includes("lấy giấy tờ từ kho") || lower.includes("lấy từ kho")) {
+    sessionActionFlags.openedRepo = true;
   }
   if (lower.includes("lưu vào kho") || lower.includes("lưu file vào kết quả")) {
     sessionActionFlags.savedToRepo = true;
@@ -189,20 +153,9 @@ function findButtonByKeywords(keywords) {
 // ─── DOM DETECTORS FOR 3 CORE KPIs ───────────────────────────
 
 function detectIdentityLookupState() {
-  const bodyTxt = (document.body.innerText || "").toLowerCase();
-  const hasVerifiedText = bodyTxt.includes("đã xác nhận danh tính") ||
-    bodyTxt.includes("danh tính hợp lệ") ||
-    bodyTxt.includes("đã tra cứu csdl");
-  const btnIdentity = findButtonByKeywords([
-    "kiểm tra danh tính số", "tra cứu csdl", "xác thực danh tính",
-    "tra cứu thông tin", "tra cứu giấy tờ vneid", "tra cứu vneid",
-    "tra cứu dữ liệu khai thác",
-  ]);
+  const identity = window.IdentityLookup.status();
   const btnKho = findButtonByKeywords(["lấy giấy tờ từ kho", "lấy từ kho"]);
-  const done = sessionActionFlags.identityChecked ||
-    isIdentityPersisted() ||
-    hasVerifiedText;
-  return { done, btnIdentity, btnKho };
+  return { ...identity, btnKho };
 }
 
 function detectSelectedPaymentMethod() {
@@ -355,9 +308,10 @@ function getThreeKpiChecklistStatus() {
     identity: {
       ok: idState.done,
       label: "Kiểm tra thông tin dân cư",
-      note: idState.done
-        ? "Đã tra cứu CSDL dân cư / Kho"
-        : "Nhắc bấm 'Kiểm tra danh tính số' / CSDL dân cư",
+      note: idState.note,
+      phase: idState.phase,
+      canConfirm: idState.canConfirm,
+      canLocate: Boolean(idState.btnIdentity && idState.phase !== "pending"),
     },
     payment: {
       ok: payDone,
@@ -376,16 +330,16 @@ function getThreeKpiChecklistStatus() {
 
 function validateReceptionStep(actionEl, proceedFn) {
   const idState = detectIdentityLookupState();
-  if (!idState.done && idState.btnIdentity &&
+  if (!idState.done && (idState.btnIdentity || idState.phase !== "idle") &&
       !isRuleAcknowledged("R1_IDENTITY", actionEl)) {
-    pulseHighlight(idState.btnIdentity);
+    if (idState.phase !== "pending") pulseHighlight(idState.btnIdentity);
     window.UIOverlay.showPreflightRemindModal(
-      "🪪 CHỈ SỐ 1: CHƯA TRA CỨU DỮ LIỆU / DANH TÍNH SỐ",
-      "Chưa bấm 'Kiểm tra danh tính số' (CSDLQG về dân cư)! Bỏ qua bước này sẽ mất 2–4 điểm Tra cứu & Tái sử dụng dữ liệu.",
+      "🪪 KIỂM TRA THÔNG TIN DÂN CƯ",
+      idState.note,
       [
-        "Bấm nút 'Kiểm tra danh tính số' (đang được viền vàng trên màn hình) để khai thác CSDLQG về dân cư.",
-        "Nếu công dân đã có giấy tờ trong kho, bấm thêm 'Lấy giấy tờ từ kho'.",
-        "Nếu hệ thống CSDL dân cư đang bảo trì, bạn có thể bấm 'Vẫn tiếp tục'.",
+        "Đối chiếu kết quả tra cứu với hồ sơ đang tiếp nhận.",
+        "Chỉ xác nhận thủ công khi đã kiểm tra kết quả thành công trên Một cửa.",
+        "Nếu hệ thống đang bảo trì, bạn có thể bấm 'Vẫn tiếp tục'.",
       ],
       wrapProceedWithAck("R1_IDENTITY", actionEl, proceedFn)
     );
@@ -406,12 +360,12 @@ function validateReceptionStep(actionEl, proceedFn) {
     return false;
   }
 
-  if (!idState.done && idState.btnKho &&
+  if (!sessionActionFlags.openedRepo && idState.btnKho &&
       !isRuleAcknowledged("R1A_REPO", actionEl)) {
     pulseHighlight(idState.btnKho);
     window.UIOverlay.showPreflightRemindModal(
       "🏛️ CHỈ SỐ 1: GỢI Ý LẤY GIẤY TỜ TỪ KHO DỮ LIỆU",
-      "Hồ sơ chưa khai thác từ Kho dữ liệu cá nhân công dân. Hãy kiểm tra nút 'Lấy giấy tờ từ kho' để cộng điểm tái sử dụng.",
+      "Kiểm tra xem có thể sử dụng lại giấy tờ trong kho của công dân hay không.",
       [
         "Bấm nút 'Lấy giấy tờ từ kho' (đang viền vàng) nếu công dân đã có hồ sơ số hóa.",
         "Nếu công dân nộp lần đầu chưa có kho, bấm 'Vẫn tiếp tục'.",
@@ -614,8 +568,8 @@ function evaluateCurrentDossierScore(hasFeeFlag, opts) {
     paymentScore = 0;
     missingSteps.push("Tạo lệnh Thanh toán trực tuyến QR / DVCQG Mã 6 (+10đ)");
   }
-  if (!idState.done && (idState.btnIdentity || idState.btnKho)) {
-    missingSteps.push("Bấm 'Kiểm tra danh tính số / Tra cứu CSDL dân cư'");
+  if (!idState.done && (idState.btnIdentity || idState.phase !== "idle")) {
+    missingSteps.push(idState.note);
   }
   const total = Math.round(
     (6 + 18 + 10 + 20 + inputDigScore + resultDigScore + paymentScore) * 100
@@ -662,7 +616,8 @@ function buildSoftWarnHint(statusCode, norm, actionName) {
     return buildScoreToastMessage(actionName || norm, evalRes);
   }
   if (statusCode === 2 || norm.includes("tiếp nhận")) {
-    return "⚠️ Nhắc nhẹ 766: Kiểm tra đã scan/đính kèm file giấy tờ đầu vào & tra cứu CSDL dân cư.";
+    const identity = detectIdentityLookupState();
+    return "⚠️ Kiểm tra tệp giấy tờ đầu vào." + (identity.done ? "" : " " + identity.note);
   }
   if (statusCode === 5 || norm.includes("bổ sung")) {
     return "⚠️ Nhắc nhẹ 766: Chỉ nên yêu cầu bổ sung tối đa 01 lần để tránh mất điểm tiến độ.";
@@ -758,7 +713,7 @@ if (typeof window !== "undefined") {
     detectSelectedPaymentMethod,
     evaluateCurrentDossierScore,
     resetSessionActionFlags,
-    markIdentityChecked,
+    locateIdentityButton: () => pulseHighlight(window.IdentityLookup.status().btnIdentity),
     isBypassing: () => isBypassingValidation,
   };
 }

@@ -907,7 +907,7 @@ function showScoreDetailModal(scoreResult) {
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;">
       <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:7px 10px;font-size:11.5px;color:#92400e;">
         <div style="font-weight:700;color:#78350f;">🪪 Kiểm tra thông tin dân cư</div>
-        <div style="margin-top:2px;">Bấm Tra cứu thông tin / VNeID / Danh tính số</div>
+        <div style="margin-top:2px;">Bấm “Tra cứu thông tin” để ghi nhận ngay. Với nút tra cứu khác, chờ kết quả trên Một cửa.</div>
       </div>
       <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:7px 10px;font-size:11.5px;color:#92400e;">
         <div style="font-weight:700;color:#78350f;">🖍️ Bôi đen mã hồ sơ mới</div>
@@ -1035,15 +1035,21 @@ function showScoreDetailModal(scoreResult) {
   }
 }
 
-let hudIdentityState = { isDetail: false, checked: true };
+const IDENTITY_BADGES = {
+  idle: ["#b45309", "Chưa tra cứu"],
+  clicked: ["#15803d", "✓ Đã bấm tra cứu"],
+  pending: ["#1d4ed8", "Đang tra cứu"],
+  success: ["#15803d", "✓ Đã tra cứu"],
+  failed: ["#b91c1c", "Cần tra cứu lại"],
+  timeout: ["#b45309", "Cần đối chiếu"],
+};
+let hudIdentityState = { isDetail: false, phase: "idle" };
 
 function buildFloatingHudHtml(score) {
+  const [color, text] = IDENTITY_BADGES[hudIdentityState.phase] || IDENTITY_BADGES.idle;
   const idBadge = hudIdentityState.isDetail
-    ? (hudIdentityState.checked
-      ? `<span style="font-size:10.5px;background:#16a34a;color:#fff;padding:2px 7px;` +
-        `border-radius:10px;white-space:nowrap;">✓ Đã tra cứu</span>`
-      : `<span style="font-size:10.5px;background:#d97706;color:#fff;padding:2px 7px;` +
-        `border-radius:10px;white-space:nowrap;" title="Nhắc bấm Tra cứu thông tin / VNeID">⚠️ Chưa tra cứu</span>`)
+    ? `<span role="status" style="font-size:10.5px;background:${color};color:#fff;padding:2px 7px;` +
+      `border-radius:10px;white-space:nowrap;">${text}</span>`
     : `<span style="font-size:10.5px;background:#15803d;padding:2px 7px;` +
       `border-radius:10px;margin-left:4px;">ON</span>`;
   return `
@@ -1065,11 +1071,11 @@ function buildFloatingHudHtml(score) {
 
 let lastHudScoreResult = null;
 
-function updateFloatingHudIdentityBadge(isChecked, isDetailPage) {
+function updateFloatingHudIdentityBadge(phase, isDetailPage) {
   if (window !== window.top) return;
   hudIdentityState = {
     isDetail: Boolean(isDetailPage),
-    checked: Boolean(isChecked),
+    phase,
   };
   const host = document.getElementById("etx766-shadow-host");
   if (!host || !host.shadowRoot) return;
@@ -1139,14 +1145,20 @@ function saveChecklistCollapsed(collapsed) {
 let isChecklistCollapsed = loadChecklistCollapsed();
 
 function buildKpiRowHtml(item) {
-  const icon = item.ok ? "✅" : "⬜";
-  const color = item.ok ? "#15803d" : "#b45309";
-  const bg = item.ok ? "#f0fdf4" : "#fffbeb";
-  const border = item.ok ? "#bbf7d0" : "#fde68a";
+  const [icon, color, bg, border] = item.ok
+    ? ["✅", "#15803d", "#f0fdf4", "#bbf7d0"]
+    : item.phase === "pending"
+      ? ["⏳", "#1d4ed8", "#eff6ff", "#bfdbfe"]
+      : item.phase === "failed"
+        ? ["⚠️", "#b91c1c", "#fef2f2", "#fecaca"]
+        : ["⬜", "#92400e", "#fffbeb", "#fde68a"];
+  const locateBtn = item.canLocate
+    ? '<button type="button" id="etx-btn-locate-identity" style="margin:5px 5px 0 0;color:#fff;background:#0369a1;border:1px solid #0369a1;border-radius:5px;padding:4px 7px;font-size:11px;font-weight:700;cursor:pointer;">Tìm nút tra cứu</button>'
+    : "";
   const actionBtn = !item.ok && item.actionId && item.actionLabel
     ? `<button type="button" id="${item.actionId}" style="` +
-      `margin-top:4px;background:#0284c7;color:#fff;border:none;` +
-      `border-radius:5px;padding:3px 8px;font-size:10.5px;font-weight:700;` +
+      `margin-top:5px;background:white;color:#075985;border:1px solid #7dd3fc;` +
+      `border-radius:5px;padding:4px 7px;font-size:11px;font-weight:600;` +
       `cursor:pointer;">${item.actionLabel}</button>`
     : "";
   return `
@@ -1155,8 +1167,8 @@ function buildKpiRowHtml(item) {
       <span style="font-size:12px;line-height:1.2;">${icon}</span>
       <div style="flex:1;min-width:0;">
         <div style="font-size:11.5px;font-weight:700;color:#0f172a;">${item.label}</div>
-        <div style="font-size:10.5px;color:${color};margin-top:1px;">${item.note}</div>
-        ${actionBtn}
+        <div style="font-size:11.5px;line-height:1.35;color:${color};margin-top:2px;">${item.note}</div>
+        ${locateBtn}${actionBtn}
       </div>
     </div>
   `;
@@ -1188,7 +1200,12 @@ function buildHighlightReminderItem(dossierCode, isTracked) {
 }
 
 function buildPrioritySuggestBanner(items) {
-  const pending = items.filter((i) => !i.ok).map((i) => i.label);
+  const pending = items.filter((i) => !i.ok).map((i) => {
+    if (i.phase === "pending") return "Chờ kết quả tra cứu dân cư";
+    if (i.phase === "failed") return "Tra cứu dân cư lại";
+    if (i.phase === "timeout") return "Đối chiếu kết quả dân cư";
+    return i.label;
+  });
   if (pending.length === 0) {
     return `
       <div style="background:#f0fdf4;border-bottom:1px solid #bbf7d0;` +
@@ -1213,18 +1230,18 @@ function showKpiMiniChecklist(statusObj, dossierCode, isTracked, onConfirmId) {
     box = document.createElement("div");
     box.id = "etx766-kpi-checklist";
     box.style.cssText =
-      "position:fixed;bottom:72px;right:24px;width:272px;background:#ffffff;" +
+      "position:fixed;bottom:72px;right:24px;width:min(288px,calc(100vw - 36px));background:#ffffff;" +
       "border:1px solid #cbd5e1;border-radius:10px;z-index:999998;" +
       "box-shadow:0 8px 22px rgba(15,23,42,0.18);pointer-events:auto;" +
-      "font-family:-apple-system,Segoe UI,sans-serif;overflow:hidden;";
+      "font-family:-apple-system,Segoe UI,sans-serif;max-height:calc(100vh - 88px);overflow:auto;";
     root.appendChild(box);
   }
   box.style.display = "block";
   const highlightItem = buildHighlightReminderItem(dossierCode, isTracked);
   const identityItem = {
     ...statusObj.identity,
-    actionId: "etx-btn-confirm-identity",
-    actionLabel: "✓ Xác nhận đã tra cứu",
+    actionId: statusObj.identity.canConfirm ? "etx-btn-confirm-identity" : "",
+    actionLabel: "Tôi đã đối chiếu",
   };
   const items = [
     highlightItem,
@@ -1235,7 +1252,7 @@ function showKpiMiniChecklist(statusObj, dossierCode, isTracked, onConfirmId) {
   const passed = items.filter((i) => i.ok).length;
   const badgeCol = passed === items.length ? "#16a34a" : "#d97706";
   const titleText = dossierCode
-    ? `💡 Đề xuất · ${dossierCode}`
+    ? `💡 ${dossierCode}`
     : "💡 Đề xuất & Nhắc nhở 766";
   const bodyHtml = isChecklistCollapsed ? "" : `
     ${buildPrioritySuggestBanner(items)}
@@ -1248,7 +1265,7 @@ function showKpiMiniChecklist(statusObj, dossierCode, isTracked, onConfirmId) {
     <div style="background:#003366;color:#fff;padding:7px 10px;display:flex;` +
       `align-items:center;justify-content:space-between;cursor:pointer;" ` +
       `id="etx-kpi-toggle-hdr">
-      <span style="font-size:11px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px;">${titleText}</span>
+      <span style="font-size:11.5px;font-weight:700;overflow-wrap:anywhere;">${titleText}</span>
       <span style="display:flex;align-items:center;gap:6px;">
         <span style="background:${badgeCol};padding:1px 6px;border-radius:10px;` +
           `font-size:10.5px;font-weight:700;">${passed}/${items.length}</span>
@@ -1265,11 +1282,13 @@ function showKpiMiniChecklist(statusObj, dossierCode, isTracked, onConfirmId) {
       showKpiMiniChecklist(statusObj, dossierCode, isTracked, onConfirmId);
     };
   }
+  const locateBtn = box.querySelector("#etx-btn-locate-identity");
+  if (locateBtn) locateBtn.onclick = () => window.PreflightValidator.locateIdentityButton();
   const confirmBtn = box.querySelector("#etx-btn-confirm-identity");
   if (confirmBtn && typeof onConfirmId === "function") {
     confirmBtn.onclick = (e) => {
       e.stopPropagation();
-      onConfirmId();
+      if (e.isTrusted) onConfirmId();
     };
   }
 }

@@ -6,6 +6,25 @@ Tiện ích mở rộng (Browser Extension) chuẩn **Manifest V3** hoạt độ
 
 ## 🎯 Tính năng Cốt lõi
 
+### Kiểm tra thông tin dân cư (1.2.1)
+
+Trong hồ sơ đang xử lý, bấm **Tra cứu thông tin** trên trang Một cửa. Trợ lý ghi nhận ngay khi cán bộ bấm nhãn `<label class="control-label">Tra cứu thông tin</label>`. Mỗi hồ sơ chỉ được tính một lần. Nút **Tìm nút tra cứu** trên bảng nhắc chỉ giúp cuộn tới và làm nổi bật nhãn này.
+
+| Hiển thị | Cách xử lý |
+| --- | --- |
+| Chưa tra cứu | Bấm **Tra cứu thông tin** trên Một cửa. |
+| Đã bấm tra cứu | Đã tính bước này. Cán bộ không cần xác nhận thêm. |
+| Đang tra cứu | Khi dùng nút khác như **Kiểm tra danh tính số** hoặc **Tra cứu CSDL dân cư**, chờ phản hồi. |
+| Cần tra cứu lại | Kiểm tra thông tin đã nhập và thử lại trên Một cửa. |
+| Cần đối chiếu | Sau 30 giây chưa đọc được phản hồi, xem kết quả trên Một cửa. Nếu đã kiểm tra thành công, chọn **Tôi đã đối chiếu** và xác nhận đúng mã. |
+| Đã tra cứu | Dòng chi tiết cho biết tiện ích nhận diện kết quả trên trang hay cán bộ xác nhận. |
+
+Khi chưa xác định được một mã hồ sơ duy nhất, tiện ích chỉ hiển thị lượt bấm trên màn hình hiện tại. Khi đã có mã, tiện ích nhớ lượt bấm tối đa 3 ngày trước khi theo dõi hoặc tiếp nhận. Mở kho giấy tờ và đăng nhập bằng VNeID là các thao tác riêng.
+
+**Đồng bộ.** Cập nhật `hcccd.agent.canbo.services` và `hcccd.agent.canbo.web` trước khi phát hành tiện ích. Sự kiện chuyển trạng thái gửi `csdlChecked` cùng `csdlSource`. Dashboard phân biệt bấm **Tra cứu thông tin** (`lookup_click`), phản hồi thành công (`page`) và cán bộ xác nhận (`manual`). Tra cứu sau khi tiếp nhận dùng sự kiện riêng `identity_lookup` để giữ nguyên lịch sử xử lý, SLA và công thức tính điểm. Tiện ích không gửi nội dung phản hồi dân cư.
+
+**Đóng gói và kiểm tra.** Chạy `python scripts/package_extension.py` để tạo hai ZIP ở thư mục cha. Giải nén bản Chrome rồi dùng **Load unpacked**. Bản Firefox chưa ký, chỉ dùng thử bằng **Load Temporary Add-on** tại `about:debugging#/runtime/this-firefox`. Để thử cả hai trình duyệt trên trang giả lập, dùng `puppeteer-core` 24, đặt `CHROME_EXE` và `FIREFOX_EXE` trỏ tới các tệp thực thi rồi chạy `node scripts/check_lookup_label.cjs` sau khi đóng gói.
+
 ### 1. Học Thao tác Dịch vụ (Workflow Recorder & State Mapping)
 - **Tự sinh kịch bản chuẩn:** Chuyên viên nghiệp vụ bật chế độ *Học thao tác* và làm mẫu thủ tục 1 lần. Extension tự động bắt tọa độ nút bấm, menu ba chấm `[...]` và cho phép gắn nhãn thao tác đó tương ứng với **Mã nào trong 10 mã trạng thái 766**.
 - **Khai báo điều kiện tiền kiểm:** Tích chọn điều kiện bắt buộc (phải scan giấy tờ đầu vào, phải có chữ ký số kết quả, chặn bổ sung lần 2).

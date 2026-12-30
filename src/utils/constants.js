@@ -315,3 +315,13 @@ if (typeof window !== "undefined") {
   window.convertToStandard766Payload = convertToStandard766Payload;
   window.parseStandard766Payload = parseStandard766Payload;
 }
+
+// Lượt bấm đủ để tính bước tra cứu. Giữ nguồn chi tiết hơn nếu đã có xác nhận.
+function preferredIdentitySource(...sources) {
+  return ["page", "manual", "lookup_click"].find((source) => sources.includes(source)) || "";
+}
+
+// Trước thao tác tiếp nhận, chỉ nhớ kết quả theo đúng mã hồ sơ trong tối đa 3 ngày.
+function getPendingIdentitySource(check) {
+  return check && Date.now() - check.at < 3 * 86400000 ? preferredIdentitySource(check.source) : "";
+}

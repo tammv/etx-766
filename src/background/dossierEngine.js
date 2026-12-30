@@ -11,6 +11,33 @@ const STORAGE_QUEUE_DROPPED = "ETX_766_QUEUE_DROPPED";
 // Máy chủ nhận tối đa 100 sự kiện / lần (MAX_EVENTS_BATCH) -> gửi theo lô.
 const FLUSH_BATCH_SIZE = 100;
 
+// Hai tab có thể cùng tra cứu và tiếp nhận. Tuần tự hóa các lần đọc-sửa-ghi
+// trong một worker, tách hàng đợi gửi ra để thao tác có thể đẩy ngay sự kiện.
+function serializeChanges() {
+  let tail = Promise.resolve();
+  return (change) => {
+    const pending = tail.then(change);
+    tail = pending.catch(() => {});
+    return pending;
+  };
+}
+const updateDossiers = serializeChanges();
+const updateQueue = serializeChanges();
+
+// Bản cũ chỉ có cờ chung, không xác định được nút nào đã được bấm.
+function identitySource(data) {
+  return data?.csdlChecked === true ? preferredIdentitySource(data.csdlSource) : "";
+}
+
+function mergeIdentity(record, data) {
+  const previous = identitySource(record);
+  const source = preferredIdentitySource(previous, identitySource(data));
+  if (source === previous) return false;
+  record.csdlSource = source;
+  record.csdlChecked = true;
+  return true;
+}
+
 /** true / false giữ nguyên; còn lại (undefined, "", chuỗi) -> null = "không đọc được trên trang". */
 function toTriState(v) {
   return v === true || v === false ? v : null;
@@ -63,9 +90,8 @@ function createDossierEvent(params) {
     savedToRepo: Boolean(
       params.savedToRepo || (params.kpiFlags && params.kpiFlags.savedToRepo)
     ),
-    csdlChecked: Boolean(
-      params.csdlChecked || (params.kpiFlags && params.kpiFlags.csdlChecked)
-    ),
+    csdlChecked: Boolean(identitySource(params)),
+    csdlSource: identitySource(params),
     syncStatus: params.syncStatus || "ok",
     dueDate: params.dueDate || null,
     // Cờ đo chính xác (null = không đọc được, máy chủ giữ cách tính cũ cho hồ sơ đó)
@@ -98,7 +124,8 @@ function appendTimelineEntry(record, eventObj, note) {
     digitizedCount: Number(eventObj.digitizedCount) || 0,
     hasSignedResult: Boolean(eventObj.hasSignedResult || record.hasSignedResult),
     savedToRepo: Boolean(eventObj.savedToRepo || record.savedToRepo),
-    csdlChecked: Boolean(eventObj.csdlChecked || record.csdlChecked),
+    csdlChecked: Boolean(identitySource(eventObj)),
+    csdlSource: identitySource(eventObj),
     syncStatus: eventObj.syncStatus || "ok",
     dueDate: eventObj.dueDate || null,
     isOnline: toTriState(eventObj.isOnline),
@@ -110,6 +137,7 @@ function appendTimelineEntry(record, eventObj, note) {
 }
 
 function syncDossierMetadata(record, payload, statusCode, nowIso) {
+  mergeIdentity(record, payload);
   if (payload.procedureCode) record.procedureCode = payload.procedureCode;
   if (payload.softwareId) record.softwareId = payload.softwareId;
   if (payload.workingDayLimit) {
@@ -173,7 +201,11 @@ function syncDossierMetadata(record, payload, statusCode, nowIso) {
   record.updatedAt = nowIso;
 }
 
-async function enqueueDossierEvent(eventObj) {
+function enqueueDossierEvent(eventObj) {
+  return updateQueue(() => appendQueuedEvent(eventObj));
+}
+
+async function appendQueuedEvent(eventObj) {
   if (!eventObj || !eventObj.dossierCode) return 0;
   const store = await chrome.storage.local.get(STORAGE_EVENT_QUEUE);
   const queue = Array.isArray(store[STORAGE_EVENT_QUEUE])
@@ -318,7 +350,7 @@ async function refreshOnlySelectedWorkflows(overrideBaseUrl) {
   return downloadSelectedWorkflowsFromBackend(selected, overrideBaseUrl);
 }
 
-function buildDossierRecordFromRemote(d) {
+function buildDossierRecordFromRemote(d, local = {}) {
   const transitions = {};
   (d.timeline || []).forEach((st) => {
     transitions[st.toStatus] = {
@@ -327,8 +359,10 @@ function buildDossierRecordFromRemote(d) {
       note: st.actionLabel || "",
     };
   });
-  return {
+  const record = {
     dossierId: d.dossierCode,
+    csdlChecked: Boolean(identitySource(d)),
+    csdlSource: identitySource(d),
     procedureCode: d.procedureCode || "",
     softwareId: d.softwareId || "btp-hotich",
     workingDayLimit: Number(d.workingDayLimit) || (SAME_DAY_TTHC.has(String(d.procedureCode || "")) ? 1 : 5),
@@ -347,6 +381,9 @@ function buildDossierRecordFromRemote(d) {
     timeline: d.timeline || [],
     updatedAt: d.updatedAt || new Date().toISOString(),
   };
+  mergeIdentity(record, local);
+  if (local.csdlEvent) record.csdlEvent = local.csdlEvent;
+  return record;
 }
 
 function buildStatsFromRemoteOverview(remote) {
@@ -397,10 +434,7 @@ function buildStatsFromRemoteOverview(remote) {
 }
 
 async function pullOfficerOverviewFromBackend(overrideBaseUrl, overrideKey) {
-  const store = await chrome.storage.local.get([
-    STORAGE_DEVICE_AUTH,
-    "ETX_766_DOSSIER_STATES",
-  ]);
+  const store = await chrome.storage.local.get(STORAGE_DEVICE_AUTH);
   const auth = store[STORAGE_DEVICE_AUTH] || {};
   if (auth.revoked && !overrideKey) {
     return { pulled: false, revoked: true, error: "Thiết bị đã bị thu hồi" };
@@ -422,15 +456,8 @@ async function pullOfficerOverviewFromBackend(overrideBaseUrl, overrideKey) {
     }
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const remote = await resp.json();
-    const mergedStates = { ...(store.ETX_766_DOSSIER_STATES || {}) };
-    (remote.dossiers || []).forEach((d) => {
-      if (d && d.dossierCode) {
-        mergedStates[d.dossierCode] = buildDossierRecordFromRemote(d);
-      }
-    });
     const syncedStats = buildStatsFromRemoteOverview(remote);
     const toSet = {
-      ETX_766_DOSSIER_STATES: mergedStates,
       ETX_766_DAILY_STATS: syncedStats,
     };
     // Máy chủ mới trả kèm số liệu chính thức của đơn vị; máy chủ cũ không có -> giữ bản đã lưu
@@ -439,7 +466,19 @@ async function pullOfficerOverviewFromBackend(overrideBaseUrl, overrideKey) {
       toSet[STORAGE_OFFICIAL] = official;
       applyOfficialToStats(syncedStats, official);
     }
-    await chrome.storage.local.set(toSet);
+    await updateDossiers(async () => {
+      const latest = await chrome.storage.local.get([STORAGE_DOSSIER_STATES, STORAGE_EVENT_QUEUE]);
+      const merged = latest[STORAGE_DOSSIER_STATES] || {};
+      const pending = new Set((latest[STORAGE_EVENT_QUEUE] || [])
+        .filter((e) => e.type !== "identity_lookup").map((e) => e.dossierCode));
+      for (const d of remote.dossiers || []) {
+        if (!d?.dossierCode) continue;
+        const local = merged[d.dossierCode];
+        if (local && pending.has(d.dossierCode)) mergeIdentity(local, d);
+        else merged[d.dossierCode] = buildDossierRecordFromRemote(d, local);
+      }
+      await chrome.storage.local.set({ ...toSet, [STORAGE_DOSSIER_STATES]: merged });
+    });
     return {
       pulled: true,
       dossierCount: (remote.dossiers || []).length,
@@ -505,14 +544,29 @@ async function flushEventQueue(backendSyncUrl, deviceKey) {
         break;
       }
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      batch.forEach((item) => sentIds.add(item.eventId));
-      flushed += batch.length;
+      // Máy chủ cũ có thể trả HTTP 200 nhưng từ chối riêng sự kiện tra cứu.
+      const body = await resp.json();
+      const accepted = Array.isArray(body?.results) ? new Set(body.results
+        .filter((r) => r.status === "accepted" || r.status === "duplicate")
+        .map((r) => r.eventId)) : null;
+      for (const item of batch) {
+        if (!accepted || accepted.has(item.eventId)) {
+          sentIds.add(item.eventId);
+          flushed += 1;
+        } else {
+          failure = { error: "Máy chủ chưa nhận đủ sự kiện. Đã giữ lại để gửi lại." };
+        }
+      }
     } catch (err) {
       failure = { error: err.message };
       break;
     }
   }
   // Đọc lại hàng đợi (có thể đã thêm sự kiện mới trong lúc gửi) rồi chỉ bỏ phần đã gửi xong
+  return updateQueue(() => removeSentEvents(sentIds, flushed, failure));
+}
+
+async function removeSentEvents(sentIds, flushed, failure) {
   const latest = await chrome.storage.local.get(STORAGE_EVENT_QUEUE);
   const current = Array.isArray(latest[STORAGE_EVENT_QUEUE]) ? latest[STORAGE_EVENT_QUEUE] : [];
   const remainingItems = current
@@ -624,7 +678,8 @@ function buildEventFromTimeline(dossierId, record, step) {
     digitizedCount: Number(pickStepFlag(step, record, "digitizedCount", 0)) || 0,
     hasSignedResult: Boolean(pickStepFlag(step, record, "hasSignedResult", false)),
     savedToRepo: Boolean(pickStepFlag(step, record, "savedToRepo", false)),
-    csdlChecked: Boolean(pickStepFlag(step, record, "csdlChecked", false)),
+    csdlChecked: Boolean(identitySource(step)),
+    csdlSource: identitySource(step),
     syncStatus: pickStepFlag(step, record, "syncStatus", "ok"),
     dueDate: pickStepFlag(step, record, "dueDate", null),
     isOnline: toTriState(pickStepFlag(step, record, "isOnline", null)),
@@ -655,6 +710,9 @@ function buildDailyOfficerExport(dossierStates, queue, dateKey, meta) {
 
   Object.entries(dossierStates || {}).forEach(([id, rec]) => {
     if (!rec || !isExportableDossierCode(id)) return;
+    if (rec.csdlEvent && toVnDateKey(rec.csdlEvent.timestamp) === day) {
+      byId.set(rec.csdlEvent.eventId, { evt: rec.csdlEvent, pending: false });
+    }
     (Array.isArray(rec.timeline) ? rec.timeline : []).forEach((step) => {
       if (!step || !step.eventId) return;
       const eid = String(step.eventId);
@@ -683,19 +741,18 @@ function buildDailyOfficerExport(dossierStates, queue, dateKey, meta) {
   const dossierCodes = new Set(events.map((e) => e.dossierCode));
   let todayNewDossierCount = 0;
   let carryOverDossierCount = 0;
-  let csdlCheckedCount = 0;
+  const csdlCheckedCount = new Set(events.filter(identitySource).map((e) => e.dossierCode)).size;
   dossierCodes.forEach((code) => {
     const recDate = parseReceivedDateFromDossierCode(code);
     if (recDate && recDate < day) carryOverDossierCount += 1;
     else todayNewDossierCount += 1;
-    const rec = dossierStates && dossierStates[code];
-    if (rec && rec.csdlChecked) csdlCheckedCount += 1;
   });
   // statusCounts: số HỒ SƠ theo trạng thái cuối trong ngày (trước đây đếm số lượt -> "Mã 4: 44"
   // trong khi chỉ 6 hồ sơ dừng ở Mã 4). Số lượt theo mã đích giữ ở eventStatusCounts.
   const lastByDossier = new Map();
   const eventStatusCounts = {};
   events.forEach((e) => {
+    if (e.type === "identity_lookup") return;
     eventStatusCounts[e.toStatus] = (eventStatusCounts[e.toStatus] || 0) + 1;
     lastByDossier.set(e.dossierCode, e.toStatus);
   });
@@ -707,6 +764,7 @@ function buildDailyOfficerExport(dossierStates, queue, dateKey, meta) {
   const actionBreakdown = { realActions: 0, autoInferred: 0, manualOfficer: 0 };
   const selfReceived = new Set();
   events.forEach((e) => {
+    if (e.type === "identity_lookup") return;
     if (e.source === "auto_inferred") actionBreakdown.autoInferred += 1;
     else if (e.source === "manual_officer") actionBreakdown.manualOfficer += 1;
     else actionBreakdown.realActions += 1;

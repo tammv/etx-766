@@ -2,6 +2,7 @@
 
 let currentWorkflows = {};
 let trackedDossierMap = {};
+let pendingIdentityChecks = {};
 let currentOfficerName = "";
 let isServicePageActive = false;
 let tableObserver = null;
@@ -12,9 +13,11 @@ function loadOfficerAndTrackedDossiers() {
   try {
     if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
       chrome.storage.local.get(
-        ["ETX_766_DOSSIER_STATES", "ETX_766_OFFICER_INFO"],
+        ["ETX_766_DOSSIER_STATES", "ETX_766_OFFICER_INFO", "ETX_766_IDENTITY_CHECKS"],
         (res) => {
           trackedDossierMap = (res && res.ETX_766_DOSSIER_STATES) || {};
+          pendingIdentityChecks = res?.ETX_766_IDENTITY_CHECKS || {};
+          if (isServicePageActive) scheduleKpiRefresh();
           const info = (res && res.ETX_766_OFFICER_INFO) || {};
           const headerName =
             window.DossierContext &&
@@ -94,6 +97,21 @@ function safeSendRuntimeMessage(payload, cb) {
 }
 
 async function initializeData() {
+  window.IdentityLookup.configure({
+    restore(code) {
+      const record = trackedDossierMap[code];
+      if (record?.csdlChecked && record.csdlSource) return record.csdlSource;
+      return getPendingIdentitySource(pendingIdentityChecks[code]);
+    },
+    save(dossierId, csdlSource) {
+      safeSendRuntimeMessage({ action: "CONFIRM_IDENTITY", data: { dossierId, csdlSource } }, (res) => {
+        if (!res?.success) {
+          window.UIOverlay.showNotificationToast("Chưa lưu được kết quả tra cứu. Vui lòng kiểm tra lại.");
+        }
+      });
+    },
+    refresh: () => setTimeout(refreshKpiMiniChecklist, 0),
+  });
   loadOfficerAndTrackedDossiers();
   safeSendRuntimeMessage({ action: "GET_WORKFLOWS" }, (response) => {
     if (response && response.workflows) {
@@ -111,6 +129,12 @@ async function initializeData() {
       }
       if (changes.ETX_766_DOSSIER_STATES) {
         trackedDossierMap = changes.ETX_766_DOSSIER_STATES.newValue || {};
+      }
+      if (changes.ETX_766_IDENTITY_CHECKS) {
+        pendingIdentityChecks = changes.ETX_766_IDENTITY_CHECKS.newValue || {};
+      }
+      if (isServicePageActive && (changes.ETX_766_DOSSIER_STATES || changes.ETX_766_IDENTITY_CHECKS)) {
+        scheduleKpiRefresh();
       }
       if (changes.ETX_766_OFFICER_INFO) {
         const info = changes.ETX_766_OFFICER_INFO.newValue || {};
@@ -138,11 +162,7 @@ let kpiRefreshTimer = null;
 let lastDossierScopeKey = "";
 
 function resetStateIfDossierChanged() {
-  const pageCode =
-    window.DossierContext &&
-    typeof window.DossierContext.extractDossierCodeFromPage === "function"
-      ? window.DossierContext.extractDossierCodeFromPage()
-      : "";
+  const pageCode = window.DossierContext.getIdentityScope().code;
   const scopeKey = `${window.location.pathname}${window.location.search}::${pageCode}`;
   if (scopeKey !== lastDossierScopeKey) {
     lastDossierScopeKey = scopeKey;
@@ -169,7 +189,8 @@ function isDossierDetailScreen() {
     txt.includes("thông tin hồ sơ chứng thực") ||
     txt.includes("thông tin chuyển xử lý") ||
     txt.includes("thụ lý hồ sơ") ||
-    txt.includes("tập tin đính kèm");
+    txt.includes("tập tin đính kèm") || txt.includes("tra cứu csdl dân cư") ||
+    txt.includes("kiểm tra thông tin dân cư") || Boolean(window.IdentityLookup.findButton());
 }
 
 /**
@@ -200,7 +221,7 @@ function refreshKpiMiniChecklist() {
       window.UIOverlay.hideKpiMiniChecklist();
     }
     if (window.UIOverlay && window.UIOverlay.updateFloatingHudIdentityBadge) {
-      window.UIOverlay.updateFloatingHudIdentityBadge(true, false);
+      window.UIOverlay.updateFloatingHudIdentityBadge("idle", false);
     }
     return;
   }
@@ -212,18 +233,15 @@ function refreshKpiMiniChecklist() {
   const isTracked = Boolean(pageCode && trackedDossierMap[pageCode]);
   if (window.UIOverlay.updateFloatingHudIdentityBadge) {
     window.UIOverlay.updateFloatingHudIdentityBadge(
-      Boolean(kpi.identity && kpi.identity.ok),
+      kpi.identity.phase,
       true
     );
   }
   const onConfirmIdentity = () => {
-    if (window.PreflightValidator.markIdentityChecked) {
-      window.PreflightValidator.markIdentityChecked(pageCode);
-    }
-    if (window.UIOverlay && window.UIOverlay.showNotificationToast) {
-      window.UIOverlay.showNotificationToast(
-        "✅ Đã xác nhận tra cứu thông tin dân cư / VNeID cho hồ sơ này."
-      );
+    if (pageCode && window.confirm("Bạn đã đối chiếu kết quả tra cứu dân cư thành công cho hồ sơ " + pageCode + "?")) {
+      if (!window.IdentityLookup.confirm(pageCode)) {
+        window.UIOverlay.showNotificationToast("Hồ sơ hoặc kết quả đã thay đổi. Vui lòng kiểm tra lại.");
+      }
     }
     refreshKpiMiniChecklist();
   };
@@ -253,6 +271,7 @@ function activateServiceMonitoring() {
 }
 
 function deactivateServiceMonitoring() {
+  window.IdentityLookup.reset();
   if (tableObserver) {
     tableObserver.disconnect();
     tableObserver = null;
@@ -561,9 +580,7 @@ function extractApprovalTimestampFromPage() {
 
 function handleActionSuccess(actionText, dossierId, statusCode, idSource) {
   const lower = actionText.toLowerCase();
-  const pageCode = window.DossierContext
-    ? window.DossierContext.extractDossierCodeFromPage()
-    : "";
+  const pageCode = window.DossierContext.getIdentityScope().code;
   const resolvedId = dossierId || pageCode;
   // Thao tác hàng loạt trên danh sách: không đọc hạn/phí từ trang (đó là thông tin của hồ sơ khác)
   const ctx = window.DossierContext && idSource !== "checked"
@@ -689,7 +706,7 @@ function getDefaultGuideWorkflow(code) {
     steps: [
       { order: 1, actionName: "Menu [Hồ sơ chờ tiếp nhận]", statusCode: 1 },
       { order: 2, actionName: "Nút ba chấm -> [Tiếp nhận]", statusCode: 2 },
-      { order: 3, actionName: "Nút [Kiểm tra danh tính số]", statusCode: 2 },
+      { order: 3, actionName: "Bấm [Tra cứu thông tin]", statusCode: 2 },
       { order: 4, actionName: "Tab [Thành phần] -> Tải file", statusCode: 2 },
       { order: 5, actionName: "Tab [Lệ phí] -> Thu phí online", statusCode: 6 },
       { order: 6, actionName: "Nhấn nút [Lưu] & [Đồng ý]", statusCode: 2 },
@@ -760,6 +777,9 @@ function matchWorkflowStep(step, lower, targetEl) {
 
 function matchActionToStatusCode(text, targetEl) {
   const lower = (text || "").toLowerCase().trim();
+  // Tên bước đã học được so khớp theo chuỗi con. "Tra cứu thông tin thuế"
+  // cũng chứa "Tra cứu thông tin", nhưng cả hai đều không chuyển trạng thái.
+  if (/^tra\s+c(?:ứ|u)u(?:\s|$)/.test(lower)) return null;
   if (!lower || lower.length > 60 || GENERIC_NON_STATUS_TEXT.test(lower)) {
     return null;
   }
@@ -784,7 +804,7 @@ function isIgnoredFormControl(rawTarget) {
   if (tag === "TEXTAREA" || tag === "SELECT" || tag === "OPTION") return true;
   if (tag === "INPUT") {
     const t = (rawTarget.type || "text").toLowerCase();
-    if (t !== "button" && t !== "submit") return true;
+    if (t !== "button" && t !== "submit" && t !== "image") return true;
   }
   const lbl = rawTarget.closest ? rawTarget.closest("label") : null;
   if (lbl) {
@@ -840,9 +860,7 @@ function resolveActionDossier(target) {
   const found = ex && ex.extractDossierCodeWithSource
     ? ex.extractDossierCodeWithSource(target, currentWorkflows)
     : { code: "", source: "" };
-  const pageCode = window.DossierContext
-    ? window.DossierContext.extractDossierCodeFromPage()
-    : "";
+  const pageCode = window.DossierContext.getIdentityScope().code;
   const reliable = ex && ex.isReliableDossierSource
     ? ex.isReliableDossierSource(found.source)
     : false;
@@ -902,6 +920,8 @@ function setupGlobalActionInterception() {
     if (isIgnoredFormControl(rawTarget)) {
       return;
     }
+    // Cả quy trình đã học cũng có thể gán nhầm nút tra cứu thành Tiếp nhận (Mã 2).
+    if (event.isTrusted && window.IdentityLookup.begin(rawTarget)) return;
     const target = findClickedActionElement(rawTarget);
     const text = (target.innerText || target.textContent ||
       target.getAttribute("title") || target.getAttribute("aria-label") || "")
@@ -944,6 +964,9 @@ let tableScanTimer = null;
 /** Chỉ thay đổi do chính extension (nhãn etx766-*, khung Shadow DOM) -> bỏ qua, tránh vòng quét vô tận. */
 function isOwnMutation(m) {
   const nodes = [...m.addedNodes, ...m.removedNodes];
+  if (m.type === "characterData") {
+    return !DOSSIER_REGEX.test(m.target.data) && !DOSSIER_REGEX.test(m.oldValue || "");
+  }
   if (nodes.length === 0) return true;
   return nodes.every((n) => n.nodeType === 1 && (
     n.id === "etx766-shadow-host" ||
@@ -971,7 +994,9 @@ function observePageTables() {
       }
     }, 300);
   });
-  tableObserver.observe(document.body, { childList: true, subtree: true });
+  tableObserver.observe(document.body, {
+    childList: true, subtree: true, characterData: true, characterDataOldValue: true,
+  });
 }
 
 function setupSelectionLearningListener() {

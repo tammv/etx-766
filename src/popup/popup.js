@@ -276,16 +276,7 @@ async function sendStartRecordingToTab(tab, payload) {
       });
       await chrome.scripting.executeScript({
         target: { tabId: tab.id, allFrames: true },
-        files: [
-          "src/utils/constants.js",
-          "src/utils/dateHelper.js",
-          "src/services/dossierExtractor.js",
-          "src/content/uiOverlay.js",
-          "src/content/recorderModal.js",
-          "src/content/workflowRecorder.js",
-          "src/content/preflightValidator.js",
-          "src/content/content.js",
-        ],
+        files: chrome.runtime.getManifest().content_scripts[0].js,
       });
       chrome.tabs.sendMessage(tab.id, payload, () => {
         void chrome.runtime.lastError;

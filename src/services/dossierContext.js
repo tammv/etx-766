@@ -288,6 +288,28 @@ function extractDossierCodeFromPage() {
   return "";
 }
 
+// Không lấy mã đầu tiên trong danh sách hoặc mã vừa mở để gắn kết quả tra cứu.
+// Hộp thoại hồ sơ có thể nằm trên danh sách, hộp thoại tra cứu có thể nằm trên hồ sơ.
+function getIdentityScope() {
+  const dialog = findDossierDetailScope();
+  const codesIn = (str) => Array.from(new Set(
+    String(str || "").match(new RegExp(DOSSIER_REGEX.source, "gi")) || []
+  ));
+  const codeFields = (root) => Array.from(root?.querySelectorAll?.(
+    "input[name*='mahoso' i],input[id*='mahoso' i],input[name*='dossierCode' i]"
+  ) || []).filter(isVisibleEl).map((el) => el.value).join(" ");
+  if (dialog) {
+    const codes = codesIn((dialog.innerText || "") + " " + codeFields(dialog));
+    if (codes.length) return { root: dialog, code: codes.length === 1 ? codes[0] : "" };
+  }
+  const root = document.body;
+  const bodyCodes = codesIn((root?.innerText || "") + " " + codeFields(root));
+  const urlCodes = codesIn(window.location.href);
+  const codes = new Set([...bodyCodes, ...urlCodes]);
+  if (!codes.size) codesIn(document.title).forEach((code) => codes.add(code));
+  return { root, code: codes.size === 1 ? [...codes][0] : "" };
+}
+
 function extractDossierContext(currentWorkflows, dossierCode) {
   // Đọc trong vùng chi tiết hồ sơ (hộp thoại đang mở) thay vì toàn trang
   const pageText = getDetailScopeText();
@@ -303,11 +325,8 @@ function extractDossierContext(currentWorkflows, dossierCode) {
   );
   const digitizedCount = extractDigitizedCount();
   const officerName = extractOfficerNameFromHeader();
-  const csdlChecked = Boolean(
-    window.PreflightValidator &&
-      typeof window.PreflightValidator.detectIdentityLookupState === "function" &&
-      window.PreflightValidator.detectIdentityLookupState().done
-  );
+  const identity = window.PreflightValidator?.detectIdentityLookupState?.();
+  const csdlChecked = Boolean(identity?.done && identity.code && identity.code === dossierCode);
   const digState =
     window.PreflightValidator &&
     typeof window.PreflightValidator.detectDigitizationState === "function"
@@ -338,6 +357,7 @@ function extractDossierContext(currentWorkflows, dossierCode) {
     hasSignedResult,
     savedToRepo,
     csdlChecked,
+    csdlSource: csdlChecked ? identity.source : "",
     officerName,
   };
 }
@@ -372,6 +392,7 @@ if (typeof window !== "undefined") {
   window.DossierContext = {
     extractDossierContext,
     extractDossierCodeFromPage,
+    getIdentityScope,
     extractDueDate,
     detectPaymentStatusFromText,
     detectSubmissionChannelFromText,

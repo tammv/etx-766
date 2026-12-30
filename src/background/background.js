@@ -9,6 +9,7 @@ const STORAGE_WORKFLOWS = "ETX_766_WORKFLOWS";
 const STORAGE_STATS = "ETX_766_DAILY_STATS";
 const STORAGE_RECORDING_SESSION = "ETX_766_RECORDING_SESSION";
 const STORAGE_DOSSIER_STATES = "ETX_766_DOSSIER_STATES";
+const STORAGE_IDENTITY_CHECKS = "ETX_766_IDENTITY_CHECKS";
 
 const LEGACY_SEED_CODES = ["BKHCN_ONLINE", "BKHCN_TRA_KQ", "BKHCN_BO_SUNG"];
 const LEGACY_DEFAULT_RECORDED_AT = "2026-12-08T00:00:00.000Z";
@@ -327,6 +328,7 @@ async function handleResetData(sendResponse) {
   await chrome.storage.local.set({
     [STORAGE_WORKFLOWS]: {},
     [STORAGE_DOSSIER_STATES]: {},
+    [STORAGE_IDENTITY_CHECKS]: {},
     [STORAGE_EVENT_QUEUE]: [],
     [STORAGE_STATS]: getInitialStats(),
     [STORAGE_RECORDING_SESSION]: { isActive: false },
@@ -638,6 +640,7 @@ function recordStatusOnDossier(dossierStates, payload) {
       paymentStatus: record.paymentStatus || "unpaid",
       digitizedCount: record.digitizedCount || 0,
       csdlChecked: Boolean(record.csdlChecked),
+      csdlSource: identitySource(record),
       hasSignedResult: Boolean(record.hasSignedResult),
       savedToRepo: Boolean(record.savedToRepo),
       dueDate: record.dueDate || null,
@@ -660,9 +663,6 @@ function recordStatusOnDossier(dossierStates, payload) {
     timestamp: payload.timestamp || nowIso,
     note: payload.note || "",
   };
-  if (payload.csdlChecked || (payload.kpiFlags && payload.kpiFlags.csdlChecked)) {
-    record.csdlChecked = true;
-  }
   record.currentStatus = statusCode;
   if (TERMINAL_STATUS_CODES.has(statusCode)) {
     record.locked = true;
@@ -678,6 +678,7 @@ function recordStatusOnDossier(dossierStates, payload) {
     digitizedCount: record.digitizedCount || 0,
     dueDate: record.dueDate || null,
     csdlChecked: Boolean(record.csdlChecked),
+    csdlSource: identitySource(record),
     isOnline: record.isOnline,
     hasInputScan: record.hasInputScan,
     hasResultFile: record.hasResultFile,
@@ -795,12 +796,52 @@ function isSuspectCrossDossier(eventData, dossierId, record, lastAuto, nowMs) {
   return nowMs - (Number(lastAuto.at) || 0) <= CROSS_DOSSIER_GUARD_MS;
 }
 
+function pendingIdentity(data, code) {
+  const source = getPendingIdentitySource(data[STORAGE_IDENTITY_CHECKS]?.[code]);
+  return source ? { csdlChecked: true, csdlSource: source } : {};
+}
+
+async function handleConfirmIdentity(payload, sendResponse) {
+  const id = String(payload?.dossierId || "").trim();
+  const source = identitySource({ csdlChecked: true, csdlSource: payload?.csdlSource });
+  if (!source || !/^(?:\d{3}\.\d{2}\.\d{2}\.)?[A-Z]\d{2}(?:\.[0-9A-Z]{2,4})?-\d{6}-\d{6,8}$/i.test(id)) {
+    sendResponse({ success: false });
+    return;
+  }
+  const data = await chrome.storage.local.get([STORAGE_DOSSIER_STATES, STORAGE_IDENTITY_CHECKS]);
+  const record = data[STORAGE_DOSSIER_STATES]?.[id];
+  if (!record) {
+    // Không tự tạo hồ sơ hay lượt tiếp nhận khi cán bộ chỉ mới tra cứu.
+    const checks = data[STORAGE_IDENTITY_CHECKS] || {};
+    for (const key of Object.keys(checks)) {
+      if (!getPendingIdentitySource(checks[key])) delete checks[key];
+    }
+    const previous = checks[id]?.source;
+    if (preferredIdentitySource(previous, source) !== previous) {
+      checks[id] = { at: Date.now(), source };
+    }
+    await chrome.storage.local.set({ [STORAGE_IDENTITY_CHECKS]: checks });
+  } else if (mergeIdentity(record, { csdlChecked: true, csdlSource: source })) {
+    if (!record.followOnly && record.currentStatus >= 2) {
+      // Kết quả đến sau thao tác tiếp nhận, không ghi thêm một bước chuyển trạng thái.
+      record.csdlEvent = {
+        type: "identity_lookup", eventId: generateEventId(), dossierCode: id,
+        timestamp: new Date().toISOString(), csdlChecked: true, csdlSource: source,
+      };
+      await enqueueDossierEvent(record.csdlEvent);
+    }
+    await chrome.storage.local.set({ [STORAGE_DOSSIER_STATES]: data[STORAGE_DOSSIER_STATES] });
+  }
+  sendResponse({ success: true });
+}
+
 async function handleLogEvent(eventData, sendResponse) {
   const data = await chrome.storage.local.get([
     STORAGE_STATS,
     STORAGE_DOSSIER_STATES,
     STORAGE_OFFICER_INFO,
     STORAGE_LAST_AUTO_ACTION,
+    STORAGE_IDENTITY_CHECKS,
   ]);
   const stats = data[STORAGE_STATS] || getInitialStats();
   const dossierStates = data[STORAGE_DOSSIER_STATES] || {};
@@ -836,6 +877,7 @@ async function handleLogEvent(eventData, sendResponse) {
   if (effectiveDossierId && statusCode > 0) {
     stateRes = recordStatusOnDossier(dossierStates, {
       ...eventData,
+      ...pendingIdentity(data, effectiveDossierId),
       dossierId: effectiveDossierId,
       officerId: officerInfo.name || eventData.officerName || "can-bo-mot-cua",
       unitId: officerInfo.ward || "UBND phường Ngũ Hành Sơn",
@@ -891,12 +933,14 @@ async function handleManualUpdateStatus(payload, sendResponse) {
     STORAGE_STATS,
     STORAGE_DOSSIER_STATES,
     STORAGE_OFFICER_INFO,
+    STORAGE_IDENTITY_CHECKS,
   ]);
   const stats = data[STORAGE_STATS] || getInitialStats();
   const dossierStates = data[STORAGE_DOSSIER_STATES] || {};
   const officerInfo = data[STORAGE_OFFICER_INFO] || {};
   const res = recordStatusOnDossier(dossierStates, {
     dossierId: id,
+    ...pendingIdentity(data, id),
     statusCode,
     officerId: officerInfo.name || "can-bo-mot-cua",
     unitId: officerInfo.ward || "UBND phường Ngũ Hành Sơn",
@@ -969,6 +1013,7 @@ async function handleBulkUpdateStatus(payload, sendResponse) {
     STORAGE_STATS,
     STORAGE_DOSSIER_STATES,
     STORAGE_OFFICER_INFO,
+    STORAGE_IDENTITY_CHECKS,
   ]);
   const stats = data[STORAGE_STATS] || getInitialStats();
   const dossierStates = data[STORAGE_DOSSIER_STATES] || {};
@@ -979,6 +1024,7 @@ async function handleBulkUpdateStatus(payload, sendResponse) {
   for (const id of ids) {
     const res = recordStatusOnDossier(dossierStates, {
       dossierId: id,
+      ...pendingIdentity(data, id),
       statusCode,
       officerId: officerInfo.name || "can-bo-mot-cua",
       unitId: officerInfo.ward || "UBND phường Ngũ Hành Sơn",
@@ -1022,6 +1068,7 @@ function isValidStoredDossierId(id) {
 async function handleGetDossierStates(sendResponse) {
   const data = await chrome.storage.local.get([
     STORAGE_DOSSIER_STATES,
+    STORAGE_IDENTITY_CHECKS,
     STORAGE_EVENT_QUEUE,
     STORAGE_LAST_SYNC_AT,
     STORAGE_QUEUE_DROPPED,
@@ -1042,6 +1089,13 @@ async function handleGetDossierStates(sendResponse) {
   }
   const pruned = pruneOldDossierStates(valid, queue, Date.now());
   const cleaned = pruned.states;
+  const checks = data[STORAGE_IDENTITY_CHECKS] || {};
+  const expired = Object.keys(checks).filter((id) =>
+    !getPendingIdentitySource(checks[id]) || identitySource(cleaned[id]));
+  if (expired.length) {
+    expired.forEach((id) => delete checks[id]);
+    await chrome.storage.local.set({ [STORAGE_IDENTITY_CHECKS]: checks });
+  }
   if (removedAny || pruned.removed > 0) {
     await chrome.storage.local.set({ [STORAGE_DOSSIER_STATES]: cleaned });
   }
@@ -1217,6 +1271,7 @@ async function handleClaimOpenedDossier(payload, sendResponse) {
   const store = await chrome.storage.local.get([
     STORAGE_DOSSIER_STATES,
     STORAGE_OFFICER_INFO,
+    STORAGE_IDENTITY_CHECKS,
   ]);
   const states = store[STORAGE_DOSSIER_STATES] || {};
   const officerInfo = store[STORAGE_OFFICER_INFO] || {};
@@ -1229,6 +1284,7 @@ async function handleClaimOpenedDossier(payload, sendResponse) {
     // (trước đây tạo luôn Mã 2 -> lần Tiếp nhận thật bị ghi thành "2→2" và hồ sơ chỉ mở xem cũng tính).
     states[id] = {
       dossierId: id,
+      ...pendingIdentity(store, id),
       followOnly: true,
       procedureCode: payload.procedureCode || "",
       softwareId: payload.softwareId || "btp-hotich",
@@ -1287,6 +1343,13 @@ async function handleClaimOpenedDossier(payload, sendResponse) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const write = (fn) => {
+    updateDossiers(fn).catch((err) => sendResponse({ success: false, error: err.message }));
+    return true;
+  };
+  if (message.action === "CONFIRM_IDENTITY") {
+    return write(() => handleConfirmIdentity(message.data, sendResponse));
+  }
   if (message.action === "GET_WORKFLOWS") {
     handleGetWorkflows(sendResponse);
     return true;
@@ -1337,28 +1400,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message.action === "RESET_DATA") {
-    handleResetData(sendResponse);
-    return true;
+    return write(() => handleResetData(sendResponse));
   }
   if (message.action === "GET_STATS") {
     handleGetStats(sendResponse);
     return true;
   }
   if (message.action === "LOG_EVENT") {
-    handleLogEvent(message.data, sendResponse);
-    return true;
+    return write(() => handleLogEvent(message.data, sendResponse));
   }
   if (message.action === "MANUAL_UPDATE_DOSSIER_STATUS") {
-    handleManualUpdateStatus(message.data, sendResponse);
-    return true;
+    return write(() => handleManualUpdateStatus(message.data, sendResponse));
   }
   if (message.action === "BULK_UPDATE_DOSSIER_STATUS") {
-    handleBulkUpdateStatus(message.data, sendResponse);
-    return true;
+    return write(() => handleBulkUpdateStatus(message.data, sendResponse));
   }
   if (message.action === "GET_DOSSIER_STATES") {
-    handleGetDossierStates(sendResponse);
-    return true;
+    return write(() => handleGetDossierStates(sendResponse));
   }
   if (message.action === "EXPORT_DAILY_OFFICER_DATA") {
     handleExportDailyOfficerData(message.date, sendResponse);
@@ -1389,12 +1447,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message.action === "FLAG_SYNC_SUSPECT") {
-    handleFlagSyncSuspect(message.data, sendResponse);
-    return true;
+    return write(() => handleFlagSyncSuspect(message.data, sendResponse));
   }
   if (message.action === "CLAIM_OPENED_DOSSIER") {
-    handleClaimOpenedDossier(message.data, sendResponse);
-    return true;
+    return write(() => handleClaimOpenedDossier(message.data, sendResponse));
   }
   if (message.action === "ACTIVATE_DEVICE") {
     handleActivateDevice(message.data, sendResponse);
